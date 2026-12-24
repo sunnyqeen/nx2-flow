@@ -1941,16 +1941,6 @@ static int target_record(const char *path, const char *text) {
     return 1;
 }
 
-static int target_record_matches(const char *path, const char *text) {
-    char prior[1024] = {0};
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    const size_t size = fread(prior, 1, sizeof prior - 1, f);
-    const int complete = !ferror(f) && fgetc(f) == EOF && !ferror(f);
-    const int closed = fclose(f) == 0;
-    return complete && closed && size == strlen(text) && !memcmp(prior, text, size);
-}
-
 static int target_record_owned(const char *path) {
     char version[3];
     FILE *f = fopen(path, "rb");
@@ -1959,6 +1949,8 @@ static int target_record_owned(const char *path) {
                       !memcmp(version, "v2\n", sizeof version);
     return fclose(f) == 0 && owned;
 }
+
+#include "lfs_target_romfs.h"
 
 static int target_name_valid(const char *name) {
     if (!name || !name[0] || strlen(name) > 32) return 0;
@@ -2007,11 +1999,17 @@ int lfs_restore_target(const char *home, char *msg, size_t size) {
         snprintf(msg, size, "The hotkey files have no trusted ownership record; nothing was restored.");
         return -1;
     }
+    const int record_owned = target_record_owned(record);
+    const int romfs_owned = target_record_owns_romfs(record_owned ? record : txn);
+    if (romfs_owned < 0 || (!record_owned && romfs_owned)) {
+        snprintf(msg, size, "The interrupted RomFS marker ownership cannot be verified; recovery records were kept.");
+        return -1;
+    }
 #ifndef NX2FLOW_SWITCH1
     ovl32_out(exefs);
 #endif
     stand_in_out(exefs, home);
-    if (target_generated_left(exefs)) {
+    if (target_generated_left(exefs) || (romfs_owned && !target_romfs_remove(home, romfs_owned))) {
         snprintf(msg, size, "Generated files in %s could not all be restored; recovery records were kept.", home);
         return -1;
     }
@@ -2042,8 +2040,8 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         snprintf(msg, size, "Persistent hotkey saves require Service stand-in and Saves on the card.");
         return -1;
     }
-    if ((g->mods && g->mods[0]) || g->whole) {
-        snprintf(msg, size, "Persistent hotkey preparation cannot apply RomFS mods or Whole RomFS yet.");
+    if (g->mods && g->mods[0]) {
+        snprintf(msg, size, "Persistent hotkey preparation cannot apply RomFS mods yet.");
         return -1;
     }
     if (g->kind == 4) {
@@ -2126,24 +2124,42 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
     }
 
     char fingerprint[1024];
-    snprintf(fingerprint, sizeof fingerprint,
+    const int fingerprint_size = snprintf(fingerprint, sizeof fingerprint,
              "v2\ndonor=%016llx\ntitle=%016llx\ntarget=%s\nhome=%s\nsaves=%s\nkind=%d\nstandin=%d\nsdsaves=%d\nwhole=%d\nnoaoc=%d\ngpu=%u\nngc=%d\n",
              (unsigned long long)selected_donor, (unsigned long long)g->title,
              g->target_name, g->home, g->saves, g->kind, g->standin, g->sdsaves, g->whole,
              g->noaoc, g->gpu_mb, g->ngc);
-    if (target_record_matches(record, fingerprint)) {
+    if (fingerprint_size < 0 || fingerprint_size >= (int)sizeof fingerprint) {
         nsExit();
-        snprintf(msg, size, "The existing hotkey preparation cannot be verified against all generated and source files. It was left unchanged.");
+        snprintf(msg, size, "The hotkey preparation record is too long.");
         return -1;
     }
     if (exists(record)) {
         nsExit();
-        snprintf(msg, size, "The existing hotkey preparation is stale (donor, folder, or save slot changed). It was left intact; safe in-place update is unavailable.");
+        snprintf(msg, size, "The existing hotkey preparation cannot be safely verified or updated. It was left unchanged.");
         return -1;
     }
     if (target_generated_left(ex)) {
         nsExit();
         snprintf(msg, size, "nx2-flow preparation markers exist without a matching record; restore or recover them before preparing.");
+        return -1;
+    }
+    int create_romfs = 0;
+    const int romfs_plan = target_romfs_plan(g->home, g->whole, &create_romfs);
+    if (romfs_plan) {
+        nsExit();
+        snprintf(msg, size, romfs_plan == -1
+                 ? "An existing RomFS marker conflicts with the Whole RomFS setting; it was left unchanged."
+                 : "Could not inspect the game's RomFS marker and image.");
+        return -1;
+    }
+    const size_t fingerprint_len = strlen(fingerprint);
+    const int added = snprintf(fingerprint + fingerprint_len, sizeof fingerprint - fingerprint_len,
+                               "romfs_replace_owned=%d\nromfs_whole_owned=%d\n",
+                               !!(create_romfs & TARGET_ROMFS_REPLACE), !!(create_romfs & TARGET_ROMFS_WHOLE));
+    if (added < 0 || added >= (int)(sizeof fingerprint - fingerprint_len)) {
+        nsExit();
+        snprintf(msg, size, "The hotkey preparation record is too long.");
         return -1;
     }
     if (!target_record(txn, fingerprint)) {
@@ -2170,6 +2186,12 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
                              g->saves, g->title, g->noaoc ? NULL : g->home,
                              prepared ? map : NULL) == 2;
     }
+    int romfs_created = 0;
+    int romfs_failed = 0;
+    if (ok && create_romfs) {
+        ok = target_romfs_create(g->home, create_romfs, &romfs_created);
+        romfs_failed = !ok;
+    }
     lfs_gpu_forced = old_gpu;
     nsExit();
     if (!ok) {
@@ -2177,7 +2199,8 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         ovl32_out(ex);
 #endif
         stand_in_out(ex, g->home);
-        if (target_generated_left(ex)) {
+        const int romfs_restored = !romfs_created || target_romfs_remove(g->home, romfs_created);
+        if (target_generated_left(ex) || !romfs_restored) {
             snprintf(msg, size, "Preparation failed and generated files could not all be restored; recovery information was kept.");
             return -1;
         }
@@ -2185,7 +2208,9 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
             snprintf(msg, size, "Preparation failed and generated files were restored, but recovery records remain.");
             return -1;
         }
-        snprintf(msg, size, "Could not prepare the donor-specific ExeFS and SD-save module. The game's original files were restored.");
+        snprintf(msg, size, romfs_failed
+                 ? "Could not create the Whole RomFS markers. The game's original files were restored."
+                 : "Could not prepare the donor-specific ExeFS and SD-save module. The game's original files were restored.");
         return -1;
     }
     if (!target_record(record, fingerprint)) {
@@ -2193,7 +2218,8 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         ovl32_out(ex);
 #endif
         stand_in_out(ex, g->home);
-        if (target_generated_left(ex)) {
+        const int romfs_restored = !romfs_created || target_romfs_remove(g->home, romfs_created);
+        if (target_generated_left(ex) || !romfs_restored) {
             snprintf(msg, size, "The preparation record could not be saved and generated files could not all be restored; recovery information was kept.");
             return -1;
         }
@@ -2209,7 +2235,8 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         ovl32_out(ex);
 #endif
         stand_in_out(ex, g->home);
-        if (target_generated_left(ex)) {
+        const int romfs_restored = !romfs_created || target_romfs_remove(g->home, romfs_created);
+        if (target_generated_left(ex) || !romfs_restored) {
             snprintf(msg, size, "Could not finalize the preparation; generated files need recovery and the transaction record was kept.");
             return -1;
         }

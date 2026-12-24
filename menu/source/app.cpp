@@ -3628,10 +3628,6 @@ Request App::StartGame(Game& game) {
             Notice("Hotkey preparation cannot apply game RomFS mods yet. Disable Mods or remove the selected mod files, then retry.", true);
             return {};
         }
-        if (targetStart.whole) {
-            Notice("Hotkey preparation cannot configure Whole RomFS for this kaiHEN target. Set Whole RomFS to Off and retry.", true);
-            return {};
-        }
         const std::vector<PatchFolder> gamePatches =
             PatchFolders(game.Folder() + "/exefs_patches", GameBuildIds(game), true);
         if (std::any_of(gamePatches.begin(), gamePatches.end(),

@@ -208,6 +208,11 @@ If the donor's `main.npdm` is not cached, preparation continues with the
 donor's original policy, as direct LayeredFS does. The game's requested
 resource size and stack cannot be applied in that case, and launch and SD-save
 behavior depend on the donor and kaiHEN.
+When Whole RomFS is on and the game has a `romfs.bin`, preparation creates
+`romfs.replace` and the nx2-flow fork's `romfs.whole` in the target root.
+Existing markers are preserved; with Whole RomFS off, they must be resolved
+before preparation. The kaiHEN build must support launch targets and the
+marker it uses.
 Multiple matching targets must be resolved in `targets.ini`; a target with
 multiple donor folders is preserved and cannot be changed here.
 
@@ -236,7 +241,7 @@ loaded the target. Check `/kaihen/targets.log` after trying it.
 Current limitations: persistent hotkey prep is only supported for unpacked or
 prepared 64-bit games. It refuses 32-bit games until their module can use a
 per-game RomFS map; the existing shared map is unsafe for multiple prepared
-games. Game RomFS mods, Whole RomFS and active game-specific ExeFS patches are
+games. Game RomFS mods and active game-specific ExeFS patches are
 also refused rather than silently omitted. Turn those options off before
 preparing. Global ExeFS patches may still apply. A container source is kept
 when it must be extracted or prepared first; nx2-flow then resumes hotkey

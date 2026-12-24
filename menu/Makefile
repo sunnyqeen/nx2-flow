@@ -300,6 +300,8 @@ donortest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Isource preview/lfs_target_donors_test.c -o $(OUT)/preview/lfs_target_donors_test$(EXE)
 	$(OUT)/preview/lfs_target_donors_test$(EXE)
+	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Isource preview/lfs_target_romfs_test.c -o $(OUT)/preview/lfs_target_romfs_test$(EXE)
+	$(OUT)/preview/lfs_target_romfs_test$(EXE)
 
 # Host unit tests for ClassifyKind (a game's kind from its program id, not its first word).
 kindtest:
