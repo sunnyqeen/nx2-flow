@@ -2125,25 +2125,6 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         return -1;
     }
 
-    char donor_npdm[160];
-    snprintf(donor_npdm, sizeof donor_npdm, "sdmc:/nx2/.npdm/%016llx.npdm",
-             (unsigned long long)run_id(selected_donor));
-    FILE *policy = fopen(donor_npdm, "rb");
-    if (!policy) {
-        snprintf(msg, size, "The selected donor's signed main.npdm policy is not cached; reopen its title once and retry.");
-        nsExit();
-        return -1;
-    }
-    unsigned char policy_head[4];
-    const int policy_ok = fread(policy_head, 1, sizeof policy_head, policy) == sizeof policy_head &&
-                          !memcmp(policy_head, "META", 4);
-    fclose(policy);
-    if (!policy_ok) {
-        snprintf(msg, size, "The selected donor's cached main.npdm policy is invalid.");
-        nsExit();
-        return -1;
-    }
-
     char fingerprint[1024];
     snprintf(fingerprint, sizeof fingerprint,
              "v2\ndonor=%016llx\ntitle=%016llx\ntarget=%s\nhome=%s\nsaves=%s\nkind=%d\nstandin=%d\nsdsaves=%d\nwhole=%d\nnoaoc=%d\ngpu=%u\nngc=%d\n",

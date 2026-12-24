@@ -204,6 +204,10 @@ remains excluded from direct LayeredFS launches.
 Hotkey preparation does not check the donor's system resource size. If the
 donor supplies less than the game needs, the game may fail to start unless the
 loader supplies enough.
+If the donor's `main.npdm` is not cached, preparation continues with the
+donor's original policy, as direct LayeredFS does. The game's requested
+resource size and stack cannot be applied in that case, and launch and SD-save
+behavior depend on the donor and kaiHEN.
 Multiple matching targets must be resolved in `targets.ini`; a target with
 multiple donor folders is preserved and cannot be changed here.
 
