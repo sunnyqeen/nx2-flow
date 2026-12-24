@@ -1,0 +1,35 @@
+name: Switch 2 Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Switch 2 binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the devkit image
+        run: docker build -t ounce-devkit https://github.com/ouncebrew/ounce-devkit.git
+
+      - name: Build the Switch 2 menu
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work/menu ounce-devkit make
+
+      - name: Build the Switch 2 game loader
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work/loader ounce-devkit python3 tools/build_loader.py
+
+      - name: Upload Switch 2 builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: nx2-flow-switch2
+          path: |
+            menu/out/nx2-flow.nro
+            loader/out/nx2-game.nro
+          if-no-files-found: error
