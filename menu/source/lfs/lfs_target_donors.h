@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+static int donor_allowed(u64 d, int prefer, int hotkey) {
+    return (listed(d) || (hotkey && listed_record(d) && hotkey_donor_exception(d))) &&
+           of_kind(G->kind, d, prefer) && (G->self || !is_self(d)) &&
+           (!save_first || is_self(d) || save_fits(d, need_save, need_journal));
+}
+static int allowed(u64 d, int prefer) { return donor_allowed(d, prefer, 0); }
+static int target_allowed(u64 d, int prefer) { return donor_allowed(d, prefer, 1); }
+
 static void target_donor_context(const LfsGame *g) {
     G = g;
     host = read_host();
@@ -31,7 +39,7 @@ int lfs_target_titles(const LfsGame *g, uint64_t *ids, char (*names)[80], int ma
     for (int pass = 0; pass < passes; pass++)
         for (int k = 0; k < lfs_n && n < max; k++) {
             const u64 d = lfs_ids[k];
-            if (!allowed(d, 0) || !of_kind(g->kind, d, pass == 0) ||
+            if (!target_allowed(d, 0) || !of_kind(g->kind, d, pass == 0) ||
                 (pass == 1 && of_kind(g->kind, d, 1)) || !usable(d)) continue;
             ids[n] = run_id(d);
             name_of(d, names[n], sizeof names[n]);

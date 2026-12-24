@@ -199,6 +199,8 @@ Use Left/Right or A on **Hotkey donor** to select the current host, when
 compatible, or another available installed title. **May replace its own
 copy** also controls whether this game's installed copy is offered. A unique existing target
 whose `root_path` matches the game folder supplies its button and donor.
+The title `0100c3601518c000` can be selected for hotkey preparation, but
+remains excluded from direct LayeredFS launches.
 Multiple matching targets must be resolved in `targets.ini`; a target with
 multiple donor folders is preserved and cannot be changed here.
 

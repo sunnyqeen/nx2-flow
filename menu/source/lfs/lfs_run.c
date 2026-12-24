@@ -640,10 +640,8 @@ static void need_none_on_card(void) {
     if (need_save || need_journal || save_note) say("saves on the card: the title's save size doesn't matter (it isn't written)\n");
     need_save = need_journal = 0, save_note = 0;
 }
-static int allowed(u64 d, int prefer) {
-    return listed(d) && of_kind(G->kind, d, prefer) && (G->self || !is_self(d)) &&
-           (!save_first || is_self(d) || save_fits(d, need_save, need_journal));
-}
+static u64 read_host(void);
+#include "lfs_target_donors.h"
 static u64 a_card(void) {
     for (int pass = 0; pass < (G->kind == 3 ? 2 : 1); pass++)
         for (int k = 0; k < lfs_n; k++)
@@ -727,8 +725,6 @@ static u64 read_host(void) {
     if ((h >> 56) == 0x04 && has(base01(h))) h = base01(h);  // (an enhanced edition: its 01 record)
     return h;
 }
-
-#include "lfs_target_donors.h"
 
 uint64_t lfs_host_title(void) {
     u64 h = 0;
@@ -2096,10 +2092,8 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
         nsExit();
         return -1;
     }
-    if (!allowed(selected_donor, 0)) {
-        if (never_donor(selected_donor))
-            snprintf(msg, size, "The selected title cannot be used as a donor.");
-        else if (!g->self && is_self(selected_donor))
+    if (!target_allowed(selected_donor, 0)) {
+        if (!g->self && is_self(selected_donor))
             snprintf(msg, size, "This game's own installed copy is disabled as a donor.");
         else if (!srs_fits(selected_donor))
             snprintf(msg, size, "The selected donor provides %lld KB of system resources, but this game requires %u KB. Choose another donor.",

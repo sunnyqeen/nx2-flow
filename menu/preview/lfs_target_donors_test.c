@@ -11,6 +11,7 @@ static const LfsGame *G;
 static u64 host, lfs_host, lfs_self, lfs_ids[4], fake_host;
 static int lfs_n, lfs_aspace, game_flags, lfs_bits_swap, lfs_by_hand, save_first, asked_n;
 static int available[4], ns_failure;
+static u64 need_save, need_journal;
 static u32 game_srs, lfs_srs, fake_game_srs, donor_srs[4];
 
 static u64 folder(u64 id) { return id & ~0xfffull; }
@@ -31,15 +32,23 @@ static void titles_read(void) {}
 #define R_FAILED(rc) ((rc) != 0)
 static int of_kind(int kind, u64 id, int prefer) {
     (void)prefer;
+    const int i = index_of(id);
+    if (i < 0 || donor_srs[i] < lfs_srs) return 0;
     if (kind == 3) return has(base01(id)) && has(base04(id));
     return kind == 1 ? (id >> 56) == 1 : kind == 2 && (id >> 56) == 4;
 }
-static int allowed(u64 id, int prefer) {
-    const int i = index_of(id);
-    if (i < 0 || !of_kind(G->kind, id, prefer) ||
-        (!G->self && folder(id) == folder(G->title)) || donor_srs[i] < lfs_srs) return 0;
+static int listed_record(u64 id) {
     return !((id >> 56) == 4 && has(base01(id)));
 }
+static int hotkey_donor_exception(u64 id) {
+    return (id & 0x00fffffffffff000ull) == (0x0100c3601518c000ull & 0x00fffffffffff000ull);
+}
+static int listed(u64 id) {
+    return listed_record(id) && !hotkey_donor_exception(id) &&
+           folder(id) != 0x0100d3601518c000ull;
+}
+static int is_self(u64 id) { return folder(id) == folder(G->title); }
+static int save_fits(u64 id, u64 save, u64 journal) { (void)id; (void)save; (void)journal; return 1; }
 static int usable(u64 id) {
     const int i = index_of(id);
     return i >= 0 && (available[i] || (lfs_host && folder(id) == folder(lfs_host)));
@@ -106,6 +115,31 @@ int main(void) {
           "an enhanced edition returns its launch program ID");
     check(target_donor_record(base04(switch1)) == switch1 && target_donor_record(switch2) == 0,
           "launch program IDs resolve to installed donor records");
+    const u64 excluded = 0x0100c3601518c000ull;
+    lfs_n = 1;
+    lfs_ids[0] = excluded;
+    available[0] = 1;
+    game.kind = 1;
+    game.title = switch1;
+    check(lfs_target_titles(&game, ids, names, 4) == 1 && ids[0] == excluded,
+          "the excluded title is available for hotkey preparation");
+    target_donor_context(&game);
+    check(target_allowed(excluded, 0) && !allowed(excluded, 0),
+          "the title remains excluded from direct LayeredFS");
+    const u64 other_excluded = 0x0100d3601518c000ull;
+    lfs_n = 2;
+    lfs_ids[1] = other_excluded;
+    available[1] = 1;
+    check(!target_allowed(other_excluded, 0),
+          "the exception does not bypass other donor exclusions");
+    game.kind = 2;
+    check(!target_allowed(excluded, 0),
+          "hotkey exclusion override still enforces platform compatibility");
+    lfs_ids[1] = base04(excluded);
+    game.kind = 3;
+    check(lfs_target_titles(&game, ids, names, 4) == 1 && ids[0] == base04(excluded),
+          "the enhanced edition uses its 04 launch ID without duplicating its record");
+    G = NULL;
     ns_failure = 1;
     check(lfs_target_titles(&game, ids, names, 4) == -1,
           "console title-list failures are reported");
