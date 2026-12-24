@@ -40,6 +40,19 @@ int main() {
     check(ids.size() == 2 && ids[0] == 0x0400486024dec000ull,
           "program IDs normalized to folder IDs");
 
+    const std::vector<std::pair<std::uint64_t, std::string>> donors{
+        {0x0400486024dec000ull, "Other"}, {0x0100b8e016f76000ull, "Host"}};
+    check(nextDonor(donors, 0x0100b8e016f76001ull, 0, 1) == donors[1].first,
+          "first choice is the compatible current host");
+    check(nextDonor(donors, donors[1].first, donors[1].first, 1) == donors[0].first &&
+              nextDonor(donors, donors[1].first, donors[1].first, -1) == donors[0].first,
+          "donor selection cycles to the other installed title");
+    check(nextDonor(donors, 0, 0, 1) == donors[0].first &&
+              nextDonor(donors, 0, 0, -1) == donors[1].first,
+          "without a compatible host the first selection is not skipped");
+    check(nextDonor({}, donors[1].first, 0, 1) == 0,
+          "an empty donor list has no selection");
+
     std::vector<std::string> existing{"game", "game_0000000000000001"};
     const std::string generated = validIdentifier("Unsupported / title", 1, existing);
     check(generated == "Unsupportedtitle", "unsupported title characters removed");
@@ -115,6 +128,31 @@ int main() {
     editedSections = sections(invalidEarlierRoot);
     check(!parseTarget(editedSections[0], editedTarget),
           "an invalid earlier root invalidates the target as in kaiHEN");
+
+    const std::string existingRoots =
+        "[target.other]\nfolder_id = 0400486024dec000\nkey = L\nroot_path = /other\n"
+        "[target.game]\nfolder_id = 0100b8e016f76000\nkey = X\nroot_path = sdmc:/nx2-flow/games/test/\n";
+    ParsedTarget matchedTarget;
+    std::uint64_t matchedFolder = 0;
+    check(findTargetByRoot(existingRoots, "/nx2-flow/games/test", matchedTarget, &matchedFolder) ==
+              RootMatch::Unique && matchedTarget.name == "game" && matchedTarget.button == "X" &&
+              matchedFolder == 0x0100b8e016f76000ull,
+          "existing target is found by normalized root, not donor or name");
+    check(findTargetByRoot(existingRoots, "/nx2-flow/games/missing", matchedTarget) == RootMatch::None,
+          "unmatched game root does not load another target");
+    const std::string templatedRoot =
+        "[target.template]\nfolder_id = 0400486024dec000,0100b8e016f76000\n"
+        "key = Y\nroot_path = /nx2-flow/{folder_id}\n";
+    check(findTargetByRoot(templatedRoot, "/nx2-flow/0100b8e016f76000", matchedTarget, &matchedFolder) ==
+              RootMatch::Unique && matchedFolder == 0x0100b8e016f76000ull &&
+              matchedTarget.folderIds.size() == 2,
+          "placeholder roots select the matching folder without losing other donors");
+    check(!targetMatchesRoot(matchedTarget, "/nx2-flow/0100b8e016f76000", 0x0400486024dec000ull),
+          "a different donor does not match an expanded root");
+    const std::string ambiguousRoots = existingRoots +
+        "[target.also]\nfolder_id = 0400486024dec000\nkey = Y\nroot_path = /nx2-flow/games/test\n";
+    check(findTargetByRoot(ambiguousRoots, "/nx2-flow/games/test", matchedTarget) == RootMatch::Ambiguous,
+          "multiple targets for a game root are reported as ambiguous");
 
     const std::string fiveTargets =
         "[target.one]\nfolder_id = 0400486024dec000\nkey = L\nroot_path = /one\n"

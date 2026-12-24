@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace KaihenLaunchTargets {
@@ -96,6 +97,27 @@ inline std::string hexId(std::uint64_t id) {
     char text[17];
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
     return text;
+}
+
+inline std::uint64_t nextDonor(const std::vector<std::pair<std::uint64_t, std::string>>& donors,
+                               std::uint64_t host, std::uint64_t current, int direction) {
+    std::vector<std::uint64_t> choices;
+    if (host) {
+        for (const auto& donor : donors) {
+            if (folderId(donor.first) == folderId(host)) {
+                choices.push_back(donor.first);
+                break;
+            }
+        }
+    }
+    for (const auto& donor : donors)
+        if (std::find(choices.begin(), choices.end(), donor.first) == choices.end())
+            choices.push_back(donor.first);
+    if (choices.empty()) return 0;
+    auto at = std::find(choices.begin(), choices.end(), current);
+    if (at == choices.end()) return direction < 0 ? choices.back() : choices.front();
+    const std::size_t index = static_cast<std::size_t>(at - choices.begin());
+    return choices[(index + (direction < 0 ? choices.size() - 1 : 1)) % choices.size()];
 }
 
 inline bool validRoot(const std::string& input,
@@ -231,6 +253,45 @@ inline bool parseTarget(const TargetSection& section, ParsedTarget& target) {
     if (!hasButton || !hasFolders || !hasRoot) return false;
     std::string normalized;
     return validRoot(target.root, target.folderIds.front(), normalized);
+}
+
+enum class RootMatch { None, Unique, Ambiguous };
+
+inline bool targetMatchesRoot(const ParsedTarget& target, const std::string& root,
+                              std::uint64_t folder) {
+    std::string targetRoot, gameRoot;
+    if (!validRoot(target.root, folder, targetRoot) ||
+        !validRoot(root, folder, gameRoot)) return false;
+    std::size_t pos = 0;
+    while ((pos = targetRoot.find("{folder_id}", pos)) != std::string::npos) {
+        targetRoot.replace(pos, 11, hexId(folder));
+        pos += 16;
+    }
+    return targetRoot == gameRoot;
+}
+
+inline RootMatch findTargetByRoot(const std::string& ini, const std::string& root,
+                                 ParsedTarget& match, std::uint64_t* matchedFolder = nullptr) {
+    match = {};
+    if (matchedFolder) *matchedFolder = 0;
+    RootMatch result = RootMatch::None;
+    for (const auto& section : sections(ini)) {
+        ParsedTarget target;
+        if (!parseTarget(section, target)) continue;
+        bool matches = false;
+        for (const std::uint64_t folder : target.folderIds) {
+            if (targetMatchesRoot(target, root, folder)) {
+                matches = true;
+                if (matchedFolder) *matchedFolder = folder;
+                break;
+            }
+        }
+        if (!matches) continue;
+        if (result == RootMatch::Unique) return RootMatch::Ambiguous;
+        match = target;
+        result = RootMatch::Unique;
+    }
+    return result;
 }
 
 inline std::string effectiveHbloaderKey(const std::string& ini) {

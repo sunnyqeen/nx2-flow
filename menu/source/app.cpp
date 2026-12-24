@@ -3449,15 +3449,15 @@ Request App::StartGame(Game& game) {
             Notice("Launch with Hotkey needs a target-capable kaiHEN build and LayeredFS support. " + lfs.why, true);
             return {};
         }
-        const Settings cfg = ReadSettings(game.Folder() + "/game.cfg");
+        game_cfg = ReadSettings(game.Folder() + "/game.cfg");
+        donors.clear();
+        donors_asked = false;
+        LoadHotkeyTarget(game);
+        const Settings cfg = game_cfg;
         const std::string button = Value(cfg, "hotkey");
         const std::string donor = Value(cfg, "hotkey_donor");
         if (button.empty() || donor.size() != 16) {
-            mode = Mode::Sheet;
-            sheet_back = Mode::Shelf;
-            sheet_cat = kCatStart;
-            sheet_cursor = 0;
-            sheet_on_cats = false;
+            OpenSheet(kCatStart);
             Notice("Choose a hotkey button and donor first.", true);
             return {};
         }
@@ -3521,21 +3521,47 @@ Request App::StartGame(Game& game) {
         const bool ownsRecordedTarget = preparationRecordExists &&
             RecordValue(preparationRecord, "title") == titleHex &&
             KaihenLaunchTargets::validName(recordedName);
+        KaihenLaunchTargets::ParsedTarget existingTarget;
+        const auto rootMatch = KaihenLaunchTargets::findTargetByRoot(original, root, existingTarget);
+        if (rootMatch == KaihenLaunchTargets::RootMatch::Ambiguous) {
+            Notice("More than one target uses this game folder. Resolve the matching targets in targets.ini before preparing.", true);
+            return {};
+        }
+        if (rootMatch == KaihenLaunchTargets::RootMatch::Unique && ownsRecordedTarget &&
+            recordedName != existingTarget.name) {
+            Notice("The preparation record and the matching target disagree; both were left unchanged.", true);
+            return {};
+        }
         std::vector<std::string> existing;
         for (const auto& section : KaihenLaunchTargets::sections(original))
             existing.push_back(section.name);
-        std::string name = ownsRecordedTarget ? recordedName : Value(cfg, "hotkey_name");
+        std::string name = rootMatch == KaihenLaunchTargets::RootMatch::Unique ? existingTarget.name
+                         : ownsRecordedTarget ? recordedName : Value(cfg, "hotkey_name");
         if (name.empty())
             name = KaihenLaunchTargets::validIdentifier(game.title, titleId, existing);
         if (std::find(existing.begin(), existing.end(), name) != existing.end() &&
-            !ownsRecordedTarget) {
+            rootMatch != KaihenLaunchTargets::RootMatch::Unique) {
             Notice("That target section already exists but is not owned by this game's preparation; it was left unchanged.", true);
             return {};
         }
         std::size_t position = 0;
         std::string warning;
-        const std::string updated = KaihenLaunchTargets::setTarget(
-            original, name, button, donorId, parsed, position, warning);
+        std::string updated;
+        if (rootMatch == KaihenLaunchTargets::RootMatch::Unique && existingTarget.folderIds.size() > 1) {
+            if (std::count(existing.begin(), existing.end(), name) != 1 ||
+                existingTarget.button != button ||
+                std::find(existingTarget.folderIds.begin(), existingTarget.folderIds.end(),
+                          KaihenLaunchTargets::folderId(donorId)) == existingTarget.folderIds.end() ||
+                !KaihenLaunchTargets::targetMatchesRoot(existingTarget, root, KaihenLaunchTargets::folderId(donorId))) {
+                Notice("This target has multiple donor folders. Edit it in targets.ini before changing its button or donor.", true);
+                return {};
+            }
+            updated = original;
+            position = static_cast<std::size_t>(std::find(existing.begin(), existing.end(), name) - existing.begin()) + 1;
+        } else {
+            updated = KaihenLaunchTargets::setTarget(
+                original, name, button, donorId, parsed, position, warning);
+        }
         if (updated.empty()) {
             Notice(warning.empty() ? "Could not safely edit targets.ini." : warning, true);
             return {};
@@ -3694,6 +3720,7 @@ Request App::StartGame(Game& game) {
         Settings update = cfg;
         update["hotkey_name"] = name;
         update["hotkey_prepared"] = "1";
+        update.erase("hotkey_dirty");
         if (!WriteSettings(game.Folder() + "/game.cfg", update)) {
             bool targetRestored = true;
             if (!originalExists) {
@@ -5523,6 +5550,36 @@ Request App::UpdateAsk(const Input& in) {
 // ---------------------------------------------------------------------------------------------
 // A game's options
 
+void App::LoadHotkeyTarget(const Game& game) {
+    if (!donors_asked) LookAtDonors();
+    if (game.form != Game::Form::Folder) return;
+    std::string ini;
+    bool present = false;
+    if (!ReadCardText("/kaihen/config/targets.ini", ini, 0x4000, present)) {
+        Notice("Could not read kaiHEN target settings safely.", true);
+        return;
+    }
+    KaihenLaunchTargets::ParsedTarget target;
+    std::uint64_t folder = 0;
+    const auto match = KaihenLaunchTargets::findTargetByRoot(ini, game.path, target, &folder);
+    if (match == KaihenLaunchTargets::RootMatch::Ambiguous) {
+        Notice("More than one target uses this game folder. Resolve the matching targets in targets.ini before preparing.", true);
+        return;
+    }
+    if (match != KaihenLaunchTargets::RootMatch::Unique) return;
+    game_cfg["hotkey_name"] = target.name;
+    if (Value(game_cfg, "hotkey_dirty") == "1") return;
+    game_cfg["hotkey"] = target.button;
+    std::uint64_t donor = folder;
+    for (const auto& [id, name] : donors) {
+        if (KaihenLaunchTargets::folderId(id) == folder) {
+            donor = id;
+            if (!host.is_applet && id == host.program_id) break;
+        }
+    }
+    game_cfg["hotkey_donor"] = KaihenLaunchTargets::hexId(donor);
+}
+
 void App::OpenSheet(int cat, bool on_start) {
     Game* game = Selected();
     if (!game || (game->id.empty() && game->form != Game::Form::Plugin)) {
@@ -5548,6 +5605,7 @@ void App::OpenSheet(int cat, bool on_start) {
     }
     donors.clear();
     donors_asked = false; // (asked when the row is first changed: reading every title's name takes a moment)
+    if (StartsHotkey(*game)) LoadHotkeyTarget(*game);
     LookAtPatches();
     preview = {};
     if (StartsLayered(*game) && lfs.usable) {
@@ -5836,13 +5894,17 @@ std::vector<App::Row> App::SheetRows() {
         for (const auto& [id, name] : donors) {
             char hex[17];
             std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
-            if (hotkeyDonor == hex) donorName = name;
+            if (hotkeyDonor == hex) {
+                donorName = !host.is_applet && host.program_id &&
+                            KaihenLaunchTargets::folderId(id) == KaihenLaunchTargets::folderId(host.program_id)
+                                ? "Current host title (" + name + ")" : name;
+            }
         }
         add(kCatStart, kSheetHotkeyButton, {"Hotkey button",
              hotkeyButton.empty() ? "Not chosen" : hotkeyButton,
              "One button, not a combo. It must differ from the hbmenu override button and loaded target buttons.", true});
         add(kCatStart, kSheetHotkeyDonor, {"Hotkey donor", donorName,
-             "The installed donor title selected for this target. This does not use or inspect the title currently hosting nx2-flow.", true});
+             "Choose the current host title or another compatible installed donor. The selected title is fixed for this target.", true});
         const bool preparationRecord = Exists(game->path + "/.nx2-hotkey-preparation");
         const std::string preparationStatus = preparationRecord ? "Files found"
             : Value(game_cfg, "hotkey_prepared") == "1" ? "Record missing" : "Not prepared";
@@ -6441,7 +6503,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         int at = now == "layered" ? 1 : now == "loader" ? 2 : now == "hotkey" ? 3 : 0;
         at = (at + (dir < 0 ? count - 1 : 1)) % count;
         game_cfg["start"] = choices[at];
-        WriteGameCfg();
+        if (WriteGameCfg() && game_cfg["start"] == "hotkey") LoadHotkeyTarget(*game);
         break;
     }
     case kSheetHotkeyButton: {
@@ -6490,7 +6552,9 @@ void App::ChangeSheet(int row, int dir, bool press) {
             if (now == buttons[at]) break;
         if (at == buttons.size()) at = dir < 0 ? buttons.size() - 1 : 0;
         else at = (at + (dir < 0 ? buttons.size() - 1 : 1)) % buttons.size();
+        if (now == buttons[at]) break;
         game_cfg["hotkey"] = buttons[at];
+        game_cfg["hotkey_dirty"] = "1";
         WriteGameCfg();
         break;
     }
@@ -6501,20 +6565,15 @@ void App::ChangeSheet(int row, int dir, bool press) {
             Notice("No compatible donor title installed", true);
             break;
         }
-        std::vector<std::uint64_t> choices;
-        for (const auto& [id, name] : donors) choices.push_back(id);
         const std::string now = Value(game_cfg, "hotkey_donor");
-        std::size_t at = 0;
-        for (; at < choices.size(); ++at) {
-            char hex[17];
-            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(choices[at]));
-            if (now == hex) break;
-        }
-        if (at == choices.size()) at = 0;
-        at = (at + (dir < 0 ? choices.size() - 1 : 1)) % choices.size();
-        char hex[17];
-        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(choices[at]));
+        std::uint64_t current = 0;
+        KaihenLaunchTargets::parseProgramId(now, current);
+        const std::uint64_t selected = KaihenLaunchTargets::nextDonor(
+            donors, host.is_applet ? 0 : host.program_id, current, dir);
+        const std::string hex = KaihenLaunchTargets::hexId(selected);
+        if (now == hex) break;
         game_cfg["hotkey_donor"] = hex;
+        game_cfg["hotkey_dirty"] = "1";
         WriteGameCfg();
         break;
     }
@@ -6668,6 +6727,7 @@ Request App::SheetStart() {
     zoom = 0.0f;
     zoom_out = false;
     if (StartsHotkey(*game)) {
+        if (!WriteGameCfg()) return {};
         return StartGame(*game);
     }
     if (StartsLayered(*game) && lfs.usable && seen) {

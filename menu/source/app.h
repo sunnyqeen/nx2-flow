@@ -277,6 +277,7 @@ private:
 
     /// A game's options, on a category (SheetCat); `on_start`: the focus on its Start button.
     void OpenSheet(int cat = 0, bool on_start = false);
+    void LoadHotkeyTarget(const Game& game);
     /// The rows of the category shown, of all SheetRows().
     std::vector<Row> SheetPage();
     /// The categories that have rows, in their order (SheetCat).
