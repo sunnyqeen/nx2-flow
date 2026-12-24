@@ -745,6 +745,21 @@ std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int kind, int asp
     return out;
 }
 
+bool HotkeyDonorTitles(const LayeredStart& start, std::vector<std::pair<std::uint64_t, std::string>>& out,
+                       std::string& message) {
+    static uint64_t ids[256];
+    static char names[256][80];
+    const LfsGame game = GameOf(start);
+    const int n = lfs_target_titles(&game, ids, names, 256);
+    if (n < 0) {
+        message = "Could not read installed titles for hotkey preparation.";
+        return false;
+    }
+    out.clear();
+    for (int k = 0; k < n; ++k) out.emplace_back(ids[k], names[k]);
+    return true;
+}
+
 int Battery() {
     static bool started = R_SUCCEEDED(psmInitialize());
     u32 pct = 0;

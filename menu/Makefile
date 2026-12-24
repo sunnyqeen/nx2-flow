@@ -17,7 +17,7 @@
 #   make clean
 
 # The PC programs and their tests build with the PC's compiler; only the console program needs devkitPro.
-HOST_GOALS := clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest kindtest savetest targetstest font stylecheck
+HOST_GOALS := clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest kindtest savetest targetstest donortest font stylecheck
 ifeq ($(strip $(DEVKITPRO)),)
 ifneq ($(filter-out $(HOST_GOALS),$(or $(MAKECMDGOALS),all)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
@@ -178,7 +178,7 @@ $(OUT)/zstd/%.o: $(ZSTD)/%.c
 HOSTCXX  ?= g++
 PYTHON   ?= python
 
-.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck kindtest savetest targetstest plugintest bannertest
+.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck kindtest savetest targetstest donortest plugintest bannertest
 all: $(OUT)/$(TARGET).nro
 
 # The test of the table of contents is built with the address and undefined-behaviour sanitizers, as the C side of the loader
@@ -295,6 +295,11 @@ targetstest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource preview/launch_targets_test.cpp -o $(OUT)/preview/launch_targets_test$(EXE)
 	$(OUT)/preview/launch_targets_test$(EXE)
+
+donortest:
+	mkdir -p $(OUT)/preview
+	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Isource preview/lfs_target_donors_test.c -o $(OUT)/preview/lfs_target_donors_test$(EXE)
+	$(OUT)/preview/lfs_target_donors_test$(EXE)
 
 # Host unit tests for ClassifyKind (a game's kind from its program id, not its first word).
 kindtest:

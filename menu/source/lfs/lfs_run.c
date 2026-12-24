@@ -728,6 +728,8 @@ static u64 read_host(void) {
     return h;
 }
 
+#include "lfs_target_donors.h"
+
 uint64_t lfs_host_title(void) {
     u64 h = 0;
     svcGetInfo(&h, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
@@ -2081,17 +2083,35 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
     titles_read();
     need_of(g);
     need_none_on_card();
-    host = 0;
-    lfs_host = 0;
-    lfs_aspace = g->aspace;
-    lfs_self = g->title;
-    game_npdm();
-    lfs_bits_swap = g->kind == 4 && game_flags >= 0 && hen_serves_npdm();
-    lfs_srs = g->whole ? 0 : game_srs;
-    lfs_by_hand = 1;
-    asked_n = 0;
-    if (!has(selected_donor) || !allowed(selected_donor, 0) || !usable(selected_donor)) {
-        snprintf(msg, size, "The selected donor is no longer installed or is incompatible with this game.");
+    target_donor_context(g);
+    const u64 requested_donor = selected_donor;
+    selected_donor = target_donor_record(requested_donor);
+    if (!selected_donor) {
+        snprintf(msg, size, "The selected donor is not in the console's title list. Choose another installed title.");
+        nsExit();
+        return -1;
+    }
+    if (folder_of(requested_donor) != folder_of(run_id(selected_donor))) {
+        snprintf(msg, size, "The selected title's launch program ID changed. Select the donor again before preparing.");
+        nsExit();
+        return -1;
+    }
+    if (!allowed(selected_donor, 0)) {
+        if (never_donor(selected_donor))
+            snprintf(msg, size, "The selected title cannot be used as a donor.");
+        else if (!g->self && is_self(selected_donor))
+            snprintf(msg, size, "This game's own installed copy is disabled as a donor.");
+        else if (!srs_fits(selected_donor))
+            snprintf(msg, size, "The selected donor provides %lld KB of system resources, but this game requires %u KB. Choose another donor.",
+                     title_srs(selected_donor) >> 10, (unsigned)(lfs_srs >> 10));
+        else
+            snprintf(msg, size, "The selected donor (%s) is incompatible with this game. %s",
+                     kind_of_title(selected_donor), kind_rule(g->kind));
+        nsExit();
+        return -1;
+    }
+    if (!usable(selected_donor)) {
+        snprintf(msg, size, "The selected donor is not available. Download it or insert its game card and try again.");
         nsExit();
         return -1;
     }

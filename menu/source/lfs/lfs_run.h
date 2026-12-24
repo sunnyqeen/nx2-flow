@@ -148,6 +148,8 @@ int lfs_copy_saves(uint64_t title, const char* to, char* msg, size_t size);
 /// (nx2-usb) Every title on the console, unfiltered: ids and names, at most `max`; -1 when the list can't be read.
 int lfs_all_titles(uint64_t* ids, char (*names)[80], int max);
 int lfs_titles(int kind, int aspace, uint64_t game, int self, uint64_t* ids, char (*names)[80], int max);
+/// Donors currently usable for a hotkey target, returned by their launch program IDs.
+int lfs_target_titles(const LfsGame* game, uint64_t* ids, char (*names)[80], int max);
 /// A game an earlier start left in a title's place with no record of it: lfs_launch answers 5 when it finds one where its own
 /// game was to go. lfs_left tells what is known of it (0: none found), lfs_left_fits whether a folder can take it (it has none
 /// of the parts the left game has, or isn't there yet), and lfs_left_back moves it there (0: done; the title's own mods, set

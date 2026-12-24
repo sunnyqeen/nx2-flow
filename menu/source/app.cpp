@@ -5123,7 +5123,17 @@ void App::LookAtDonors() {
     donors_asked = true;
     const Game* game = Selected();
     if (game && lfs.usable) {
-        donors = Platform::DonorTitles(game->kind ? game->kind : 1, game->aspace, game->title_id, Value(game_cfg, "self") != "off");
+        if (StartsHotkey(*game)) {
+            Platform::LayeredStart start = LayeredFor(*game);
+            start.self = Value(game_cfg, "self") != "off";
+            std::string message;
+            if (!Platform::HotkeyDonorTitles(start, donors, message)) {
+                donors_asked = false;
+                Notice(message, true);
+            }
+        } else {
+            donors = Platform::DonorTitles(game->kind ? game->kind : 1, game->aspace, game->title_id, Value(game_cfg, "self") != "off");
+        }
     }
 }
 
@@ -5552,6 +5562,7 @@ Request App::UpdateAsk(const Input& in) {
 
 void App::LoadHotkeyTarget(const Game& game) {
     if (!donors_asked) LookAtDonors();
+    if (!donors_asked) return;
     if (game.form != Game::Form::Folder) return;
     std::string ini;
     bool present = false;
@@ -5842,12 +5853,12 @@ std::vector<App::Row> App::SheetRows() {
     const std::string folder = game->Folder();
     const int game_kind = game->kind ? game->kind : 1;
     const bool layered = StartsLayered(*game);
-    const bool self = layered && preview.ok && preview.self; // (in place of its own installed copy)
+    const bool hotkey = StartsHotkey(*game);
+    const bool self = layered && !hotkey && preview.ok && preview.self; // (in place of its own installed copy)
 
     // ---- Start: how the game starts, first of all; then what that way of starting takes
     const bool only_layered = !ByLoader(*game) && !game->Remote();
     const std::string said = Value(game_cfg, "start");
-    const bool hotkey = StartsHotkey(*game);
     std::string start = game->Remote()    ? "Game loader"
                         : hotkey          ? "Launch with Hotkey"
                         : only_layered    ? "LayeredFS"
@@ -5939,12 +5950,13 @@ std::vector<App::Row> App::SheetRows() {
                  std::string{"Installed donor title replaced at launch. With Saves on the card off, its saves are swapped with the game's "
                              "while it runs and restored when nx2-flow reopens. "} + kind_rule,
                  true});
-            add(kCatStart, kSheetSelf,
-                {"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
-                 "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
-                 "the version unpacked here.",
-                 true});
         }
+        add(kCatStart, kSheetSelf,
+            {"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
+             hotkey ? "Allow using this game's installed copy as its hotkey donor. Its selected SD save slot is used."
+                    : "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
+                      "the version unpacked here.",
+             true});
         add(kCatStart, kSheetStandin,
             {"Service stand-in",
              self ? "Not used (in place of itself)" : standin_now ? (game_kind == 4 ? "On (32-bit module)" : "On") : "Off",
@@ -6561,8 +6573,9 @@ void App::ChangeSheet(int row, int dir, bool press) {
     case kSheetHotkeyDonor: {
         if (!StartsHotkey(*game)) break;
         if (!donors_asked) LookAtDonors();
+        if (!donors_asked) break;
         if (donors.empty()) {
-            Notice("No compatible donor title installed", true);
+            Notice("No available donor meets this game's title requirements.", true);
             break;
         }
         const std::string now = Value(game_cfg, "hotkey_donor");
@@ -6613,6 +6626,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         game_cfg["self"] = Value(game_cfg, "self") == "off" ? "" : "off";
         WriteGameCfg();
         donors_asked = false;
+        if (StartsHotkey(*game)) LookAtDonors();
         break;
     case kSheetWhole: {
         if (!StartsLayered(*game)) {

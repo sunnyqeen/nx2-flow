@@ -196,7 +196,8 @@ The Start page asks for one target button and one installed donor title. Press
 existing SD folder. This is not the direct LayeredFS launch and does not move
 the game into a donor's fixed `/kaihen/contents/<folder_id>/` folder.
 Use Left/Right or A on **Hotkey donor** to select the current host, when
-compatible, or another compatible installed title. A unique existing target
+compatible, or another available installed title. **May replace its own
+copy** also controls whether this game's installed copy is offered. A unique existing target
 whose `root_path` matches the game folder supplies its button and donor.
 Multiple matching targets must be resolved in `targets.ini`; a target with
 multiple donor folders is preserved and cannot be changed here.

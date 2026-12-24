@@ -186,6 +186,8 @@ int CopyConsoleSaves(std::uint64_t title, const std::string& card_folder, std::s
 
 /// The titles a game of this kind can run in place of: id and name.
 std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int kind, int aspace, std::uint64_t game, bool self);
+bool HotkeyDonorTitles(const LayeredStart& game, std::vector<std::pair<std::uint64_t, std::string>>& donors,
+                       std::string& message);
 
 /// Snapshot of the active host title (Program ID, memory, remote GPU memory, SysRes, applet mode).
 Flow::HostInfo QueryHost();

@@ -258,6 +258,11 @@ int CopyConsoleSaves(std::uint64_t, const std::string&, std::string& message) {
 std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int, int, std::uint64_t, bool) {
     return {{0x0400F00000001000ull, "A native title"}};
 }
+bool HotkeyDonorTitles(const LayeredStart&, std::vector<std::pair<std::uint64_t, std::string>>& donors,
+                       std::string&) {
+    donors = DonorTitles(0, 0, 0, true);
+    return true;
+}
 } // namespace Platform
 
 // (unpacking is the console's too: zstd and its AES)
