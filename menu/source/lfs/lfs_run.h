@@ -31,6 +31,7 @@ typedef struct {
     const char* saves;      // the folder of its saves on the card, one folder per user in it
     const char* mods;       // a folder of files laid over the game's (moved in as romfs/), or NULL
     const char* name;       // as shown
+    const char* target_name; // kaiHEN target section owned by this preparation, or NULL
     uint64_t title;         // the game's title id
     int kind;               // 1 a compatibility-mode game, 2 a native game, 3 an enhanced edition, 4 a 32-bit compatibility-mode
                             // game (lfs_donor.h)
@@ -93,6 +94,12 @@ int lfs_preview(const LfsGame* g, LfsPreview* out);
 /// can't be read (`msg`; with `bits_ok`, it is started all the same). 4: the title doesn't allow services the game uses (`msg`;
 /// with `svc_ok`, it is started all the same). -1: nothing done, `msg` says why.
 int lfs_launch(const LfsGame* g, char* msg, size_t size);
+
+/// Persist the selected game's donor policy and SD-save stand-in in its own
+/// ExeFS folder for a kaiHEN launch target. Does not stage or restore donor files.
+int lfs_prepare_target(const LfsGame* g, uint64_t donor, char* msg, size_t size);
+/// Undo nx2-flow-generated target files in a game's ExeFS folder.
+int lfs_restore_target(const char* home, char* msg, size_t size);
 
 /// The save of each user of the title the last start found too small (2 above), made as large as the game asks, each copied
 /// to the card first. It can't be undone: asked first, in red. 0: done; -1: not all, `msg` says what.

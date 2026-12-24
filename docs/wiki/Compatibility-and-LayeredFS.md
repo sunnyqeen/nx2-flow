@@ -187,6 +187,46 @@ menu warns before the start (0.9.1), and offers LayeredFS for that game.
 
 ## The Start page of a game's options
 
+### Launch with Hotkey
+
+On Switch 2 with a kaiHEN build that implements launch targets, **X > Start with
+> Launch with Hotkey** adds a delayed LayeredFS launch for the selected game.
+The Start page asks for one target button and one installed donor title. Press
+**Prepare** to write a target in `/kaihen/config/targets.ini` for the game's
+existing SD folder. This is not the direct LayeredFS launch and does not move
+the game into a donor's fixed `/kaihen/contents/<folder_id>/` folder.
+
+Then close nx2-flow and start the selected donor from HOME while holding the
+configured button. Starting it normally uses the donor's normal root. If
+multiple target buttons are held, the first target section in `targets.ini`
+wins. The file holds at most four targets, and each button must differ from
+the hbmenu override button and every loaded target's button.
+
+Preparation is persistent across console restarts and reopening nx2-flow.
+The selected game's SD save slot is used; the donor's console saves are not
+swapped or modified. The current build cannot safely verify or update an
+existing preparation; it refuses another **Prepare** rather than claiming it
+is current or changing it. Changing Start with to another mode does not remove
+the target, but those modes are blocked while the game folder is prepared.
+Leave preparation markers intact. If an interrupted configuration update
+leaves `targets.ini` missing, nx2-flow tries to restore its backup on startup;
+verify any remaining `.nx2-bak` or `.nx2-tmp` files before removing them.
+Interrupted game-folder preparation is detected and left untouched; this
+build does not yet provide automatic recovery for it.
+kaiHEN reloads targets after
+the application exits, not while nx2-flow is open. nx2-flow has no reliable
+target-capability handshake, so it cannot verify that the installed kaiHEN
+loaded the target. Check `/kaihen/targets.log` after trying it.
+
+Current limitations: persistent hotkey prep is only supported for unpacked or
+prepared 64-bit games. It refuses 32-bit games until their module can use a
+per-game RomFS map; the existing shared map is unsafe for multiple prepared
+games. Game RomFS mods, Whole RomFS and active game-specific ExeFS patches are
+also refused rather than silently omitted. Turn those options off before
+preparing. Global ExeFS patches may still apply. A container source is kept
+when it must be extracted or prepared first; nx2-flow then resumes hotkey
+preparation if it can find the resulting game and its settings.
+
 A start through LayeredFS shows no screen first. What it will do is on the Start page of the game's options (**X** on the
 shelf):
 

@@ -486,6 +486,7 @@ static LfsGame GameOf(const LayeredStart& start) {
     g.saves = start.saves.c_str();
     g.mods = start.mods.empty() ? nullptr : start.mods.c_str();
     g.name = start.name.c_str();
+    g.target_name = start.target_name.empty() ? nullptr : start.target_name.c_str();
     g.title = start.title;
     g.kind = start.kind;
     g.aspace = start.aspace;
@@ -574,6 +575,7 @@ int StartLayered(const LayeredStart& start, std::string& message) {
     if (!start.usb_image.empty() && UsbReady(start, message) != 0) {
         return -1;
     }
+
     const LfsGame g = GameOf(start);
     static char msg[1400];
     lfs_usb_image = start.usb_image.empty() ? nullptr : start.usb_image.c_str();
@@ -587,6 +589,24 @@ int StartLayered(const LayeredStart& start, std::string& message) {
     lfs_net_host = nullptr;
     message = msg;
     return rc;
+}
+
+bool PrepareHotkey(const LayeredStart& start, std::uint64_t donor, std::string& message) {
+    const LfsGame g = GameOf(start);
+    static char msg[1200];
+    ProgressBegin("Preparing hotkey target...");
+    const int rc = lfs_prepare_target(&g, donor, msg, sizeof msg);
+    ProgressEnd();
+    message = msg;
+    return rc == 0;
+}
+
+bool RestoreHotkey(const std::string& home, std::string& message) {
+    static char msg[1200];
+    const std::string path = home.rfind("sdmc:", 0) == 0 ? home : "sdmc:" + home;
+    const int rc = lfs_restore_target(path.c_str(), msg, sizeof msg);
+    message = msg;
+    return rc == 0;
 }
 
 LayeredPreview PreviewLayered(const LayeredStart& start) {

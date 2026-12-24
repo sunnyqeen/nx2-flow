@@ -1928,7 +1928,319 @@ int lfs_preview(const LfsGame *g, LfsPreview *o) {
     return 0;
 }
 
+static int target_record(const char *path, const char *text) {
+    char temp[400];
+    snprintf(temp, sizeof temp, "%s.tmp", path);
+    FILE *f = fopen(temp, "wb");
+    if (!f) return 0;
+    const size_t size = strlen(text);
+    const int written = fwrite(text, 1, size, f) == size;
+    const int closed = fclose(f) == 0;
+    if (!written || !closed || rename(temp, path)) {
+        remove(temp);
+        return 0;
+    }
+    return 1;
+}
+
+static int target_record_matches(const char *path, const char *text) {
+    char prior[1024] = {0};
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    const size_t size = fread(prior, 1, sizeof prior - 1, f);
+    const int complete = !ferror(f) && fgetc(f) == EOF && !ferror(f);
+    const int closed = fclose(f) == 0;
+    return complete && closed && size == strlen(text) && !memcmp(prior, text, size);
+}
+
+static int target_record_owned(const char *path) {
+    char version[3];
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    const int owned = fread(version, 1, sizeof version, f) == sizeof version &&
+                      !memcmp(version, "v2\n", sizeof version);
+    return fclose(f) == 0 && owned;
+}
+
+static int target_name_valid(const char *name) {
+    if (!name || !name[0] || strlen(name) > 32) return 0;
+    for (const char *c = name; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+              (*c >= '0' && *c <= '9') || *c == '_' || *c == '-' || *c == '.'))
+            return 0;
+    return 1;
+}
+
+static int target_generated_left(const char *exefs) {
+    char path[400];
+    for (int k = 0; k < 10; k++) {
+        snprintf(path, sizeof path, "%s/subsdk%d.stub.nx2", exefs, k);
+        if (exists(path)) return 1;
+    }
+    static const char *const names[] = {"sdk.nx2", "main.npdm.nx2",
+                                         "main.npdm.game.nx2"};
+    for (int k = 0; k < (int)(sizeof names / sizeof names[0]); k++) {
+        snprintf(path, sizeof path, "%s/%s", exefs, names[k]);
+        if (exists(path)) return 1;
+    }
+    DIR *d = opendir(exefs);
+    if (d) {
+        struct dirent *entry;
+        while ((entry = readdir(d))) {
+            if (!strncmp(entry->d_name, "main.npdm.srs.", 14)) {
+                closedir(d);
+                return 1;
+            }
+        }
+        closedir(d);
+    }
+    return 0;
+}
+
+int lfs_restore_target(const char *home, char *msg, size_t size) {
+    if (!home || !home[0] || !msg || !size) return -1;
+    msg[0] = 0;
+    char exefs[400], data[400], record[440], txn[440];
+    snprintf(exefs, sizeof exefs, "%s/exefs", home);
+    snprintf(data, sizeof data, "%s", home);
+    snprintf(record, sizeof record, "%s/.nx2-hotkey-preparation", home);
+    snprintf(txn, sizeof txn, "%s/.nx2-hotkey-transaction", home);
+    if (!target_record_owned(record) && !target_record_owned(txn)) {
+        snprintf(msg, size, "The hotkey files have no trusted ownership record; nothing was restored.");
+        return -1;
+    }
+#ifndef NX2FLOW_SWITCH1
+    ovl32_out(exefs);
+#endif
+    stand_in_out(exefs, home);
+    if (target_generated_left(exefs)) {
+        snprintf(msg, size, "Generated files in %s could not all be restored; recovery records were kept.", home);
+        return -1;
+    }
+    if ((exists(record) && remove(record)) || (exists(txn) && remove(txn))) {
+        snprintf(msg, size, "Generated files were restored, but the hotkey recovery record could not be removed.");
+        return -1;
+    }
+    snprintf(msg, size, "Restored nx2-flow hotkey preparation files in %s.", data);
+    return 0;
+}
+
+int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, size_t size) {
+    if (!g || !msg || !size) return -1;
+    msg[0] = 0;
+    if (!g->home || !g->data || !g->saves || !target_name_valid(g->target_name)) {
+        snprintf(msg, size, "The hotkey target preparation is missing a game path, save path or valid target name.");
+        return -1;
+    }
+#ifdef NX2FLOW_SWITCH1
+    snprintf(msg, size, "Launch with Hotkey requires Switch 2 and a target-capable kaiHEN build.");
+    return -1;
+#else
+    if (lfs_in_place()) {
+        snprintf(msg, size, "A direct LayeredFS launch is still staged; reopen nx2-flow before preparing a persistent target.");
+        return -1;
+    }
+    if ((g->kind != 4 && !g->standin) || !g->sdsaves) {
+        snprintf(msg, size, "Persistent hotkey saves require Service stand-in and Saves on the card.");
+        return -1;
+    }
+    if ((g->mods && g->mods[0]) || g->whole) {
+        snprintf(msg, size, "Persistent hotkey preparation cannot apply RomFS mods or Whole RomFS yet.");
+        return -1;
+    }
+    if (g->kind == 4) {
+        snprintf(msg, size, "Persistent 32-bit targets need a per-game rom32 map; this build still uses the shared map, so the game was left unchanged.");
+        return -1;
+    }
+    if (!g->saves[0] || strncmp(g->saves, "sdmc:/", 6)) {
+        snprintf(msg, size, "The selected SD save slot is not available as a card path.");
+        return -1;
+    }
+    if (!is_dir(g->home)) {
+        snprintf(msg, size, "The selected game's SD folder is missing.");
+        return -1;
+    }
+    char ex[400], main[440], record[440], txn[440];
+    snprintf(ex, sizeof ex, "%s/exefs", g->home);
+    snprintf(main, sizeof main, "%s/main", ex);
+    snprintf(record, sizeof record, "%s/.nx2-hotkey-preparation", g->home);
+    snprintf(txn, sizeof txn, "%s/.nx2-hotkey-transaction", g->home);
+    if (!is_dir(ex) || !exists(main)) {
+        snprintf(msg, size, "Hotkey preparation requires an unpacked exefs/main in the selected game's folder.");
+        return -1;
+    }
+    if (exists(txn)) {
+        snprintf(msg, size, "An interrupted hotkey preparation needs recovery. Its files and record were left unchanged.");
+        return -1;
+    }
+    G = g;
+    if (R_FAILED(nsInitialize())) {
+        snprintf(msg, size, "Could not read installed titles from the console.");
+        return -1;
+    }
+    titles_read();
+    need_of(g);
+    need_none_on_card();
+    host = 0;
+    lfs_host = 0;
+    lfs_aspace = g->aspace;
+    lfs_self = g->title;
+    game_npdm();
+    lfs_bits_swap = g->kind == 4 && game_flags >= 0 && hen_serves_npdm();
+    lfs_srs = g->whole ? 0 : game_srs;
+    lfs_by_hand = 1;
+    asked_n = 0;
+    if (!has(selected_donor) || !allowed(selected_donor, 0) || !usable(selected_donor)) {
+        snprintf(msg, size, "The selected donor is no longer installed or is incompatible with this game.");
+        nsExit();
+        return -1;
+    }
+    if (g->kind == 4 && !is_self(selected_donor) && !is_32bit(selected_donor) &&
+        !(lfs_bits_swap && !bits_unknown(selected_donor))) {
+        snprintf(msg, size, "This 32-bit game needs a compatible 32-bit donor and address space.");
+        nsExit();
+        return -1;
+    }
+    if (g->kind != 4 && !hen_serves_npdm()) {
+        snprintf(msg, size, "SD saves in a persistent target require kaiHEN 20261201 or newer with SD-path support.");
+        nsExit();
+        return -1;
+    }
+    char missing[400] = {0};
+    game_services_missing(selected_donor, missing, sizeof missing);
+    if (missing[0]) {
+        snprintf(msg, size, "The selected donor lacks required services not covered by the installed stand-in: %.220s", missing);
+        nsExit();
+        return -1;
+    }
+
+    char donor_npdm[160];
+    snprintf(donor_npdm, sizeof donor_npdm, "sdmc:/nx2/.npdm/%016llx.npdm",
+             (unsigned long long)run_id(selected_donor));
+    FILE *policy = fopen(donor_npdm, "rb");
+    if (!policy) {
+        snprintf(msg, size, "The selected donor's signed main.npdm policy is not cached; reopen its title once and retry.");
+        nsExit();
+        return -1;
+    }
+    unsigned char policy_head[4];
+    const int policy_ok = fread(policy_head, 1, sizeof policy_head, policy) == sizeof policy_head &&
+                          !memcmp(policy_head, "META", 4);
+    fclose(policy);
+    if (!policy_ok) {
+        snprintf(msg, size, "The selected donor's cached main.npdm policy is invalid.");
+        nsExit();
+        return -1;
+    }
+
+    char fingerprint[1024];
+    snprintf(fingerprint, sizeof fingerprint,
+             "v2\ndonor=%016llx\ntitle=%016llx\ntarget=%s\nhome=%s\nsaves=%s\nkind=%d\nstandin=%d\nsdsaves=%d\nwhole=%d\nnoaoc=%d\ngpu=%u\nngc=%d\n",
+             (unsigned long long)selected_donor, (unsigned long long)g->title,
+             g->target_name, g->home, g->saves, g->kind, g->standin, g->sdsaves, g->whole,
+             g->noaoc, g->gpu_mb, g->ngc);
+    if (target_record_matches(record, fingerprint)) {
+        nsExit();
+        snprintf(msg, size, "The existing hotkey preparation cannot be verified against all generated and source files. It was left unchanged.");
+        return -1;
+    }
+    if (exists(record)) {
+        nsExit();
+        snprintf(msg, size, "The existing hotkey preparation is stale (donor, folder, or save slot changed). It was left intact; safe in-place update is unavailable.");
+        return -1;
+    }
+    if (target_generated_left(ex)) {
+        nsExit();
+        snprintf(msg, size, "nx2-flow preparation markers exist without a matching record; restore or recover them before preparing.");
+        return -1;
+    }
+    if (!target_record(txn, fingerprint)) {
+        nsExit();
+        snprintf(msg, size, "Could not write recovery information before preparing the game.");
+        return -1;
+    }
+    mkdirs_for(g->saves);
+    mkdir(g->saves, 0777);
+    const int old_gpu = lfs_gpu_forced;
+    lfs_gpu_forced = g->gpu_mb ? g->gpu_mb << 20 : 0;
+    const u64 run = run_id(selected_donor);
+    int ok = npdm_made(g->home, selected_donor, run, game_srs, game_stack,
+                       g->kind == 4 ? game_flags_for(selected_donor) : -1, game_gpu);
+    if (ok && g->kind == 4) {
+        ok = rom32_in(g->home, g->saves);
+        if (ok && g->overlay) ok = ovl32_in(g->home);
+    } else if (ok) {
+        char map[400];
+        snprintf(map, sizeof map, "%s/romfs.map", g->home);
+        const int prepared = exists(map);
+        if (prepared && !(standin_file(STANDIN_NSO) & STANDIN_ROM)) ok = 0;
+        else ok = standin_in(g->home, STANDIN_NSO, title_services(selected_donor),
+                             g->saves, g->title, g->noaoc ? NULL : g->home,
+                             prepared ? map : NULL) == 2;
+    }
+    lfs_gpu_forced = old_gpu;
+    nsExit();
+    if (!ok) {
+#ifndef NX2FLOW_SWITCH1
+        ovl32_out(ex);
+#endif
+        stand_in_out(ex, g->home);
+        if (target_generated_left(ex)) {
+            snprintf(msg, size, "Preparation failed and generated files could not all be restored; recovery information was kept.");
+            return -1;
+        }
+        if ((exists(record) && remove(record)) || (exists(txn) && remove(txn))) {
+            snprintf(msg, size, "Preparation failed and generated files were restored, but recovery records remain.");
+            return -1;
+        }
+        snprintf(msg, size, "Could not prepare the donor-specific ExeFS and SD-save module. The game's original files were restored.");
+        return -1;
+    }
+    if (!target_record(record, fingerprint)) {
+#ifndef NX2FLOW_SWITCH1
+        ovl32_out(ex);
+#endif
+        stand_in_out(ex, g->home);
+        if (target_generated_left(ex)) {
+            snprintf(msg, size, "The preparation record could not be saved and generated files could not all be restored; recovery information was kept.");
+            return -1;
+        }
+        if ((exists(record) && remove(record)) || (exists(txn) && remove(txn))) {
+            snprintf(msg, size, "Generated files were rolled back, but recovery records remain.");
+            return -1;
+        }
+        snprintf(msg, size, "Could not save the preparation record; generated files were rolled back.");
+        return -1;
+    }
+    if (remove(txn)) {
+#ifndef NX2FLOW_SWITCH1
+        ovl32_out(ex);
+#endif
+        stand_in_out(ex, g->home);
+        if (target_generated_left(ex)) {
+            snprintf(msg, size, "Could not finalize the preparation; generated files need recovery and the transaction record was kept.");
+            return -1;
+        }
+        if (exists(record) && remove(record)) {
+            snprintf(msg, size, "Could not finalize the preparation or remove its record; the transaction record was kept.");
+            return -1;
+        }
+        snprintf(msg, size, "Could not finalize preparation; its generated files were restored and the transaction will be recovered on retry.");
+        return -1;
+    }
+    snprintf(msg, size, "Prepared the selected donor policy and SD-save module in the game's existing folder. HEN target support must be present.");
+    return 0;
+#endif
+}
+
 int lfs_launch(const LfsGame *g, char *msg, size_t size) {
+    char target_record_path[440], target_txn_path[440];
+    snprintf(target_record_path, sizeof target_record_path, "%s/.nx2-hotkey-preparation", g->home);
+    snprintf(target_txn_path, sizeof target_txn_path, "%s/.nx2-hotkey-transaction", g->home);
+    if (exists(target_record_path) || exists(target_txn_path)) {
+        snprintf(msg, size, "Direct LayeredFS cannot safely use this game's hotkey-prepared ExeFS. Its preparation was left unchanged.");
+        return -1;
+    }
     G = g;
     msg[0] = 0;
     char path[300];

@@ -110,6 +110,14 @@ int StartLayered(const LayeredStart&, std::string& message) {
     message = "Not on a PC.";
     return -1;
 }
+bool PrepareHotkey(const LayeredStart&, std::uint64_t, std::string& message) {
+    message = "Hotkey target preparation is available only on Switch 2.";
+    return false;
+}
+bool RestoreHotkey(const std::string&, std::string& message) {
+    message = "Hotkey target recovery is available only on Switch 2.";
+    return false;
+}
 LayeredPreview PreviewLayered(const LayeredStart&) {
     LayeredPreview p;
     p.ok = true;

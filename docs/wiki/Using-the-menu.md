@@ -159,6 +159,24 @@ A game you played through LayeredFS before asks **Bring your LayeredFS save?** t
 If the same game is also on the card as a NUP, NSP or XCI file, the menu asks first whether to delete that file to keep room.
 **A** deletes it and starts. **X** keeps it and starts (and doesn't ask again). **B** goes back.
 
+### Launch with Hotkey
+
+On Switch 2, choose **X > Start with > Launch with Hotkey**, then select one
+button and an installed donor in the game's Start options. **Prepare** sets up
+the game's existing SD folder but does not launch it. Starting from the shelf
+does the same; if the game is still a container, nx2-flow first asks to prepare
+or unpack it and keeps the source file. It resumes hotkey preparation if it
+can find the resulting game and its settings.
+
+After preparation, close nx2-flow and start the selected donor from HOME while
+holding the chosen button. The feature needs a kaiHEN build with launch-target
+support, which nx2-flow cannot detect; inspect `/kaihen/targets.log` if it
+doesn't work. The current build refuses 32-bit games, game RomFS mods, Whole
+RomFS and active game-specific ExeFS patches. It cannot safely verify or
+update existing preparations, and blocks other start modes while a hotkey
+preparation remains in the game folder. See
+[Launch with Hotkey](Compatibility-and-LayeredFS.md#launch-with-hotkey).
+
 ### A NUP, NSP or XCI file (through LayeredFS)
 
 The first time, the menu asks **Prepare for LayeredFS?** (0.9.0). A prepared game isn't unpacked: its files stay in the NUP, NSP or XCI
@@ -228,14 +246,14 @@ options its plugin gives it, and an installed title only its mods, saves, views 
 
 | Row | What it does |
 |---|---|
-| Start with | *Default* (the game loader, since 0.9.1), *LayeredFS* or *Game loader*. Choose LayeredFS if the game fails with the game loader. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
+| Start with | *Default* (the game loader, since 0.9.1), *LayeredFS*, *Game loader* or (Switch 2) *Launch with Hotkey*. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
 | Game language | (Game loader) The language this game is told the console has. The game must have it. |
 | Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. Not for 32-bit games. |
 | In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
 | May replace its own copy | (LayeredFS) *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
 | Service stand-in | (LayeredFS) Covers what the title doesn't allow the game: services, its saves, its DLC. For a 32-bit game: its saves only. On by default. *Off* when the game closes with an error as it starts. See [The service stand-in](Compatibility-and-LayeredFS.md#the-service-stand-in). |
 | Whole RomFS | (LayeredFS) *As the menu says*, *On* or *Off*. See [Settings](Settings.md). |
-| Start game | Starts it. |
+| Start game / Prepare | Starts it, or prepares its persistent hotkey target without launching it. |
 
 ### Performance and Overlay
 

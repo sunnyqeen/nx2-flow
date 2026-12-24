@@ -136,7 +136,7 @@ private:
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
                      RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder,
-                     HostSure, OldSaves, UseLayeredSaves, StuckFix, StuckSure };
+                     HostSure, OldSaves, UseLayeredSaves, StuckFix, StuckSure, HotkeyDisplace };
 
     struct Row {
         std::string label;
@@ -181,6 +181,7 @@ private:
     // Starting a game through kaiHEN's LayeredFS, and unpacking one for it.
     /// Whether the game is to start through LayeredFS (its settings, else the menu's; a game folder and an NSP always are).
     bool StartsLayered(const Game& game) const;
+    bool StartsHotkey(const Game& game) const;
     bool DefaultLayered(const Game& game) const;
     bool CompatReady(const Game& game);
     std::vector<Row> NameAndCoverRows(const Game& game); // (a game's options: its name, its cover)
@@ -698,6 +699,7 @@ private:
     std::string ask_x; // A third answer, X: empty when there is none.
     bool ask_x_is_y{}; // That answer is on Y instead (a deletion asked from a screen whose own answer was X: not by pressing twice).
     bool ask_warning{};
+    bool hotkey_displacement_confirmed{};
     std::string ask_name; // The slot it is about.
     bool ask_copy{};
     Request pending_launch;
@@ -771,6 +773,7 @@ private:
     std::uint64_t unpack_want{};
     bool unpack_prepare{}; // (the Switch 1's: a 32-bit game prepared, its code only, its files read from its NSP: Extract::StartPrepare)
     bool unpack_prepare64{}; // (the Switch 2's: a 64-bit game prepared the same way, for LayeredFS, read by the stand-in module)
+    bool hotkey_unpack{}; // A container unpacked from the hotkey flow is retained as its source.
     int unpack_games{1};
     std::vector<Extract::Title> pick_games;
     std::string left_home;                  // The folder the left game was told to be of ("" not told).

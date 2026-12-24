@@ -25,6 +25,7 @@
 #include "media.h"
 #include "platform.h"
 #include "transfer.h"
+#include "lfs/launch_targets.h"
 
 namespace Flow {
 
@@ -39,6 +40,43 @@ constexpr int kSettingsVisible = 7;
 constexpr int kSavesVisible = 6;
 constexpr int kLogVisible = 21;
 
+bool ReadCardText(const std::string& path, std::string& text, std::size_t limit, bool& present) {
+    present = Exists(path);
+    text.clear();
+    if (!present) return true;
+    std::FILE* file = std::fopen(OnCard(path).c_str(), "rb");
+    if (!file) return false;
+    char block[2048];
+    bool ok = true;
+    std::size_t got = 0;
+    while ((got = std::fread(block, 1, sizeof(block), file)) != 0) {
+        if (text.size() + got > limit) { ok = false; break; }
+        text.append(block, got);
+    }
+    if (std::ferror(file)) ok = false;
+    if (std::fclose(file) != 0) ok = false;
+    return ok && text.find('\0') == std::string::npos;
+}
+
+std::string RecordValue(const std::string& record, const std::string& key) {
+    const std::string prefix = key + "=";
+    std::size_t start = 0;
+    while (start < record.size()) {
+        const std::size_t end = record.find('\n', start);
+        const std::string line = record.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (line.rfind(prefix, 0) == 0) return line.substr(prefix.size());
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return {};
+}
+
+bool HotkeyPrepared(const Game& game) {
+    return game.form == Game::Form::Folder &&
+           (Exists(game.path + "/.nx2-hotkey-preparation") ||
+            Exists(game.path + "/.nx2-hotkey-transaction"));
+}
+
 // The rows of a game's options, of the settings.
 enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole, kSheetAdvanced, kSheetViewLog, kSheetPlace = 40 };
 constexpr int kSheetOverlay = 156;  // (the game loader's overlay: on, off, or as the game's kind says)
@@ -49,6 +87,7 @@ constexpr int kSheetCoverNow = 161;   // (its cover: what there is)
 constexpr int kSheetCoverCode = 162;  // (GameTDB's code for it, in covers/ids.txt)
 constexpr int kSheetCoverGet = 163;   // (its cover downloaded, if it has none)
 constexpr int kSheetCoverForce = 164; // (its cover downloaded again)
+constexpr int kSheetHotkeyStatus = 168;
 // The categories of a game's options, in their order: how it starts first.
 // Performance and Overlay are the game loader's: listed only for a game it starts.
 enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCovers, kCatCount };
@@ -315,9 +354,11 @@ constexpr int kSheetLanguage = 153;  // (the language the game is told of, game.
 constexpr int kSheetDlc = 154;       // (its add-on content, given to it or not)
 constexpr int kSheetPerfReset = 155; // (the performance options back to their defaults)
 constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: the game's own, or forced; LayeredFS)
+constexpr int kSheetHotkeyButton = 166;
+constexpr int kSheetHotkeyDonor = 167;
 // (each row of a game's options has a number of its own: two with the same one did each other's work, the overlay's
 // switch changing the game's language. The compiler checks it; the rows made in numbers are kSheetModItem and up)
-constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole,
+constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetHotkeyButton, kSheetHotkeyDonor, kSheetHotkeyStatus, kSheetSelf, kSheetWhole,
                              kSheetAdvanced, kSheetViewLog, kSheetPlace, kSheetGo, kSheetSdSaves, kSheetStandin, kSheetGpu, kSheetLanguage,
                              kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches, kSheetName, kSheetCoverNow,
                              kSheetCoverCode, kSheetCoverGet, kSheetCoverForce};
@@ -698,6 +739,22 @@ void App::Start() {
     PreStart();
     host = Platform::QueryHost();
     lfs = Platform::LayeredFs();
+    const std::string targetPath = "/kaihen/config/targets.ini";
+    const std::string targetBackup = targetPath + ".nx2-bak";
+    std::string targetRecovery;
+    if (Exists(targetBackup)) {
+        if (!Exists(targetPath)) {
+            if (std::rename(OnCard(targetBackup).c_str(), OnCard(targetPath).c_str()) == 0) {
+                targetRecovery = "The previous targets.ini was restored after an interrupted update.";
+                if (Exists(targetPath + ".nx2-tmp"))
+                    targetRecovery += " Verify and remove targets.ini.nx2-tmp before preparing again.";
+            } else {
+                targetRecovery = "Could not restore targets.ini after an interrupted update. The previous file is preserved as targets.ini.nx2-bak.";
+            }
+        } else {
+            targetRecovery = "An interrupted targets.ini update left a backup. Verify both files before removing targets.ini.nx2-bak.";
+        }
+    }
     // (a game an earlier start put in a title's place, and its saves, put back before anything else: whatever kaiHEN is now)
     if (std::string said; !Platform::PutBackLayered(said)) {
         // (issue 171: when what blocks it is something left in the title's place, the way out is offered: deleting it)
@@ -730,6 +787,7 @@ void App::Start() {
     if (!sources_known) {
         OpenSources(true); // (asked once: where the games are)
     }
+    if (!targetRecovery.empty()) Notice(targetRecovery, true);
 }
 
 void App::NoteCard(bool ask) {
@@ -3263,6 +3321,15 @@ static std::string OverlayRiskSeen(const Game& game) {
     return said;
 }
 
+bool App::StartsHotkey(const Game& game) const {
+    if (game.Remote() || game.form == Game::Form::Plugin) return false;
+#ifdef NX2FLOW_SWITCH1
+    return false;
+#endif
+    if (game.id.empty()) return false;
+    return Value(ReadSettings(game.Folder() + "/game.cfg"), "start") == "hotkey";
+}
+
 bool App::StartsLayered(const Game& game) const {
     if (game.form == Game::Form::Plugin) {
         return false; // (its own program starts it)
@@ -3276,13 +3343,14 @@ bool App::StartsLayered(const Game& game) const {
         return false; // (a file of a USB drive or a PC: read where it is)
     }
     if (!ByLoader(game)) {
+        const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
         return true;
     }
     if (game.OnUsb() && !SourceLayered(game.net_host.empty() ? 1 : 2)) {
         return false; // (this card's kaiHEN reads games from the SD card only)
     }
     const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
-    return said.empty() ? DefaultLayered(game) : said == "layered";
+    return said.empty() ? DefaultLayered(game) : said == "layered" || said == "hotkey";
 }
 
 // How a game starts when its options don't say: with the game loader, unless Settings say otherwise. (A 32-bit Switch game only has LayeredFS: ByLoader.)
@@ -3370,6 +3438,291 @@ Request App::StartGame(Game& game) {
     }
     if (!game.error.empty()) {
         Notice("Cannot start game: " + game.error, true);
+        return {};
+    }
+    if (StartsHotkey(game)) {
+#ifdef NX2FLOW_SWITCH1
+        Notice("Launch with Hotkey is unavailable on Switch 1.", true);
+        return {};
+#endif
+        if (!lfs.usable) {
+            Notice("Launch with Hotkey needs a target-capable kaiHEN build and LayeredFS support. " + lfs.why, true);
+            return {};
+        }
+        const Settings cfg = ReadSettings(game.Folder() + "/game.cfg");
+        const std::string button = Value(cfg, "hotkey");
+        const std::string donor = Value(cfg, "hotkey_donor");
+        if (button.empty() || donor.size() != 16) {
+            mode = Mode::Sheet;
+            sheet_back = Mode::Shelf;
+            sheet_cat = kCatStart;
+            sheet_cursor = 0;
+            sheet_on_cats = false;
+            Notice("Choose a hotkey button and donor first.", true);
+            return {};
+        }
+        if (game.form != Game::Form::Folder) {
+            hotkey_unpack = true;
+            AskUnpack(game);
+            if (ask != Ask::Unpack && mode != Mode::PickGame) hotkey_unpack = false;
+            return {};
+        }
+        std::string root = game.path;
+        if (root.empty()) root = game.Folder();
+        if (root.rfind("/nx2-flow/", 0) != 0) {
+            Notice("The game folder is not an SD LayeredFS target path: " + root, true);
+            return {};
+        }
+        std::string parsed;
+        if (!KaihenLaunchTargets::validRoot(root, std::strtoull(donor.c_str(), nullptr, 16), parsed)) {
+            Notice("The game folder is not a valid kaiHEN target path: " + root, true);
+            return {};
+        }
+        std::uint64_t donorId = 0;
+        if (!KaihenLaunchTargets::parseProgramId(donor, donorId)) {
+            Notice("The selected donor ID is invalid.", true);
+            return {};
+        }
+        const std::string targetPath = "/kaihen/config/targets.ini";
+        const std::string targetOnCard = OnCard(targetPath);
+        const std::string tempPath = OnCard("/kaihen/config/targets.ini.nx2-tmp");
+        const std::string backupPath = OnCard("/kaihen/config/targets.ini.nx2-bak");
+        std::string original;
+        bool originalExists = false;
+        if (!ReadCardText(targetPath, original, 0x4000, originalExists)) {
+            Notice("targets.ini is too large or could not be read safely; no preparation was changed.", true);
+            return {};
+        }
+        std::string henConfig;
+        bool henConfigExists = false;
+        if (!ReadCardText("/kaihen/config/kaihen.ini", henConfig, 0x4000, henConfigExists)) {
+            Notice("kaihen.ini could not be read safely; no preparation was changed.", true);
+            return {};
+        }
+        (void)henConfigExists;
+        const std::string hbloaderButton = KaihenLaunchTargets::effectiveHbloaderKey(henConfig);
+        std::string parsedButton;
+        if (!KaihenLaunchTargets::parseButton(button, parsedButton) || button == hbloaderButton) {
+            Notice("Choose one recognized button that differs from kaihen.ini's hbmenu override button (" +
+                   hbloaderButton + ").", true);
+            return {};
+        }
+        std::uint64_t titleId = game.title_id;
+        std::string preparationRecord;
+        bool preparationRecordExists = false;
+        if (!ReadCardText(game.path + "/.nx2-hotkey-preparation", preparationRecord, 0x4000,
+                          preparationRecordExists)) {
+            Notice("The existing hotkey preparation record could not be read safely.", true);
+            return {};
+        }
+        char titleHex[17];
+        std::snprintf(titleHex, sizeof(titleHex), "%016llx", static_cast<unsigned long long>(titleId));
+        const std::string recordedName = RecordValue(preparationRecord, "target");
+        const bool ownsRecordedTarget = preparationRecordExists &&
+            RecordValue(preparationRecord, "title") == titleHex &&
+            KaihenLaunchTargets::validName(recordedName);
+        std::vector<std::string> existing;
+        for (const auto& section : KaihenLaunchTargets::sections(original))
+            existing.push_back(section.name);
+        std::string name = ownsRecordedTarget ? recordedName : Value(cfg, "hotkey_name");
+        if (name.empty())
+            name = KaihenLaunchTargets::validIdentifier(game.title, titleId, existing);
+        if (std::find(existing.begin(), existing.end(), name) != existing.end() &&
+            !ownsRecordedTarget) {
+            Notice("That target section already exists but is not owned by this game's preparation; it was left unchanged.", true);
+            return {};
+        }
+        std::size_t position = 0;
+        std::string warning;
+        const std::string updated = KaihenLaunchTargets::setTarget(
+            original, name, button, donorId, parsed, position, warning);
+        if (updated.empty()) {
+            Notice(warning.empty() ? "Could not safely edit targets.ini." : warning, true);
+            return {};
+        }
+        if (updated.size() > 0x4000 || Exists("/kaihen/config/targets.ini.nx2-tmp") ||
+            Exists("/kaihen/config/targets.ini.nx2-bak")) {
+            Notice("targets.ini cannot be edited safely (size limit or unfinished recovery files); verify and remove targets.ini.nx2-tmp or targets.ini.nx2-bak before retrying.", true);
+            return {};
+        }
+        bool targetAccepted = false;
+        std::set<std::string> acceptedButtons;
+        std::vector<std::string> beforeLoaded;
+        std::vector<std::string> afterLoaded;
+        for (const auto& section : KaihenLaunchTargets::sections(original)) {
+            KaihenLaunchTargets::ParsedTarget target;
+            if (KaihenLaunchTargets::parseTarget(section, target) && target.button != hbloaderButton &&
+                !acceptedButtons.count(target.button) && acceptedButtons.size() < 4) {
+                acceptedButtons.insert(target.button);
+                beforeLoaded.push_back(target.name);
+            }
+        }
+        acceptedButtons.clear();
+        for (const auto& section : KaihenLaunchTargets::sections(updated)) {
+            KaihenLaunchTargets::ParsedTarget target;
+            if (!KaihenLaunchTargets::parseTarget(section, target) || target.button == hbloaderButton ||
+                acceptedButtons.count(target.button) || acceptedButtons.size() >= 4)
+                continue;
+            acceptedButtons.insert(target.button);
+            afterLoaded.push_back(target.name);
+            if (target.name == name) targetAccepted = true;
+        }
+        if (!targetAccepted) {
+            Notice("The target would be rejected by kaiHEN because of a button conflict or the four-target limit.", true);
+            return {};
+        }
+        if (position >= 5 && beforeLoaded.size() == 4) {
+            for (const std::string& prior : beforeLoaded) {
+                if (std::find(afterLoaded.begin(), afterLoaded.end(), prior) == afterLoaded.end()) {
+                    warning = "Moving this target first displaces " + prior +
+                              " from the four loaded targets and gives this button precedence.";
+                    break;
+                }
+            }
+        }
+
+        const bool hadPreparation = Exists(game.path + "/.nx2-hotkey-preparation");
+        Platform::LayeredStart targetStart = LayeredFor(game);
+        targetStart.mode = 3;
+        targetStart.chosen = donorId;
+        targetStart.target_name = name;
+        targetStart.self = Value(cfg, "self") != "off";
+        targetStart.standin = standin_on(Value(cfg, "standin"), targetStart.kind);
+        targetStart.sdsaves = Value(cfg, "sdsaves") != "off";
+        bool hasMods = false;
+        for (std::size_t start = 0; start < targetStart.mods.size();) {
+            const std::size_t end = targetStart.mods.find('\n', start);
+            const std::string path = targetStart.mods.substr(
+                start, end == std::string::npos ? std::string::npos : end - start);
+            if (TreeSize(path) != 0) hasMods = true;
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+        if (hasMods) {
+            Notice("Hotkey preparation cannot apply game RomFS mods yet. Disable Mods or remove the selected mod files, then retry.", true);
+            return {};
+        }
+        if (targetStart.whole) {
+            Notice("Hotkey preparation cannot configure Whole RomFS for this kaiHEN target. Set Whole RomFS to Off and retry.", true);
+            return {};
+        }
+        const std::vector<PatchFolder> gamePatches =
+            PatchFolders(game.Folder() + "/exefs_patches", GameBuildIds(game), true);
+        if (std::any_of(gamePatches.begin(), gamePatches.end(),
+                        [](const PatchFolder& patch) { return patch.on > 0; })) {
+            Notice("Hotkey preparation does not stage game-specific ExeFS patches. Turn them off first; patches already installed globally may still apply.", true);
+            return {};
+        }
+        targetStart.mods.clear();
+        if (position >= 5 && !warning.empty() &&
+            warning.find("displaces ") != std::string::npos) {
+            const bool confirmed = hotkey_displacement_confirmed;
+            hotkey_displacement_confirmed = false;
+            if (!confirmed) {
+                PutQuestion(Ask::HotkeyDisplace, "Move target to the top?",
+                            warning + " Its button will take precedence when multiple target buttons are held. Continue?",
+                            "Move and prepare", "Back", true);
+                return {};
+            }
+        } else {
+            hotkey_displacement_confirmed = false;
+        }
+        std::string preparationMessage;
+        if (!Platform::PrepareHotkey(targetStart, donorId, preparationMessage)) {
+            Notice(preparationMessage, true);
+            return {};
+        }
+        std::string rollbackError;
+        auto rollbackNewPreparation = [&]() {
+            if (!hadPreparation) {
+                if (!Platform::RestoreHotkey(game.path, rollbackError))
+                    return false;
+            }
+            return true;
+        };
+
+        MakeFolders("/kaihen/config");
+        FILE* temp = std::fopen(tempPath.c_str(), "wb");
+        if (!temp) {
+            const bool restored = rollbackNewPreparation();
+            Notice(restored ? "Could not stage targets.ini; the game-folder changes were rolled back."
+                            : "Could not stage targets.ini; game-folder rollback failed: " + rollbackError, true);
+            return {};
+        }
+        const bool writeOk = std::fwrite(updated.data(), 1, updated.size(), temp) == updated.size();
+        const bool closeOk = std::fclose(temp) == 0;
+        if (!writeOk || !closeOk) {
+            std::remove(tempPath.c_str());
+            const bool restored = rollbackNewPreparation();
+            Notice(restored ? "Could not write targets.ini; the game-folder changes were rolled back."
+                            : "Could not write targets.ini; game-folder rollback failed: " + rollbackError, true);
+            return {};
+        }
+        std::string latest;
+        bool latestExists = false;
+        if (!ReadCardText(targetPath, latest, 0x4000, latestExists) ||
+            latestExists != originalExists || latest != original) {
+            std::remove(tempPath.c_str());
+            const bool restored = rollbackNewPreparation();
+            Notice(restored ? "targets.ini changed outside nx2-flow; reload it before preparing."
+                            : "targets.ini changed outside nx2-flow; game-folder rollback failed: " + rollbackError, true);
+            return {};
+        }
+        bool targetBackedUp = false;
+        if (originalExists) {
+            if (std::rename(targetOnCard.c_str(), backupPath.c_str()) != 0) {
+                std::remove(tempPath.c_str());
+                const bool restored = rollbackNewPreparation();
+                Notice(restored ? "Could not preserve the existing targets.ini before replacing it."
+                                : "Could not preserve targets.ini; game-folder rollback failed: " + rollbackError, true);
+                return {};
+            }
+            targetBackedUp = true;
+        }
+        if (std::rename(tempPath.c_str(), targetOnCard.c_str()) != 0) {
+            const bool targetRestored = !targetBackedUp ||
+                std::rename(backupPath.c_str(), targetOnCard.c_str()) == 0;
+            std::remove(tempPath.c_str());
+            const bool gameRestored = rollbackNewPreparation();
+            std::string error = targetRestored
+                ? "Could not replace targets.ini; the previous configuration was restored."
+                : "Could not replace targets.ini; the previous configuration is preserved as targets.ini.nx2-bak.";
+            if (!gameRestored) error += " Game-folder rollback failed: " + rollbackError;
+            Notice(error, true);
+            return {};
+        }
+        Settings update = cfg;
+        update["hotkey_name"] = name;
+        update["hotkey_prepared"] = "1";
+        if (!WriteSettings(game.Folder() + "/game.cfg", update)) {
+            bool targetRestored = true;
+            if (!originalExists) {
+                if (std::remove(targetOnCard.c_str()) != 0 && Exists(targetPath))
+                    targetRestored = false;
+            } else {
+                if (std::remove(targetOnCard.c_str()) != 0 ||
+                    std::rename(backupPath.c_str(), targetOnCard.c_str()) != 0)
+                    targetRestored = false;
+            }
+            const bool gameRestored = rollbackNewPreparation();
+            std::string error = "Could not save the game's preparation record.";
+            if (!targetRestored)
+                error += " Could not restore the previous targets.ini; verify it before launching any target.";
+            if (!gameRestored) error += " Game-folder rollback failed: " + rollbackError;
+            Notice(error, true);
+            return {};
+        }
+        const bool backupRemoved = !targetBackedUp || std::remove(backupPath.c_str()) == 0;
+        const std::string status = warning.empty() ? std::string{} : warning + " ";
+        Notice(status + preparationMessage +
+               (backupRemoved ? std::string{} : " Previous targets.ini is preserved as targets.ini.nx2-bak. Remove it after verifying the new file. ") +
+               " Close nx2-flow, then hold " + button +
+               " while starting the selected donor from HOME. HEN reloads targets after the app exits; check /kaihen/targets.log if rejected.",
+               false);
+        return {};
+    }
+    if (HotkeyPrepared(game)) {
+        Notice("This game's ExeFS is prepared for a hotkey target. Other start modes cannot safely use it; the preparation was left unchanged.", true);
         return {};
     }
     if ((!StartsLayered(game) || !lfs.usable) && AskBeforeLoader(game)) {
@@ -3546,8 +3899,9 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     s.aspace = game.aspace;
     s.save = game.save_size;
     s.journal = game.journal_size;
-    const std::string donor = Value(cfg, "donor");
-    s.mode = donor == "current" ? 1 : donor == "random" ? 2 : donor.size() == 16 ? 3 : 0;
+    const bool hotkey = StartsHotkey(game);
+    const std::string donor = hotkey ? Value(cfg, "hotkey_donor") : Value(cfg, "donor");
+    s.mode = hotkey ? 3 : donor == "current" ? 1 : donor == "random" ? 2 : donor.size() == 16 ? 3 : 0;
     s.chosen = s.mode == 3 ? std::strtoull(donor.c_str(), nullptr, 16) : 0;
     s.self = Value(cfg, "self") != "off";
     const std::string whole = Value(cfg, "whole");
@@ -3748,6 +4102,10 @@ void App::PrestartStart() {
     if (!game) {
         return;
     }
+    if (HotkeyPrepared(*game)) {
+        Notice("This game's ExeFS is prepared for a hotkey target. Other start modes cannot safely use it; the preparation was left unchanged.", true);
+        return;
+    }
     mode = Mode::Shelf;
     if (preview.ok && preview.bits_unknown && game->form == Game::Form::Folder) {
         // (a 32-bit game over a title whose kind can't be read: said on the screen in yellow, now the red question, as
@@ -3916,7 +4274,7 @@ void App::AskUnpack(const Game& game) {
                   (romfs_parts ? " per Extraction settings" : " for FAT32") +
                   " (requires kaiHEN 20261201+; not tried on FAT32 yet)."
             : std::string{};
-    const bool keep = (card && unpack_games > 1) || unpack_keep;
+    const bool keep = (card && unpack_games > 1) || unpack_keep || hotkey_unpack;
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
@@ -4016,6 +4374,7 @@ void App::BeginUnpack() {
                         ? Extract::StartNsp(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
                         : Extract::StartNup(NupPartsOf(unpacking), OnCard(into), error);
     if (!ok) {
+        hotkey_unpack = false;
         Notice("Could not unpack: " + error, true);
         return;
     }
@@ -4044,6 +4403,7 @@ void App::FinishUnpack(const Extract::Progress& p) {
     Extract::Clear();
     mode = Mode::Shelf;
     const bool prepared = unpack_prepare || unpack_prepare64;
+    const bool hotkey = hotkey_unpack;
     unpack_prepare = unpack_prepare64 = false;
     if (dumping) {
         dumping = false;
@@ -4051,6 +4411,7 @@ void App::FinishUnpack(const Extract::Progress& p) {
         unpack_want = 0;
         unpack_games = 1;
         if (!p.error.empty()) {
+            hotkey_unpack = false;
             if (p.error == "canceled") {
                 Notice("Backup canceled");
                 return;
@@ -4072,6 +4433,7 @@ void App::FinishUnpack(const Extract::Progress& p) {
         return;
     }
     if (!p.error.empty()) {
+        hotkey_unpack = false;
         if (p.error == "canceled") {
             Rescan();
             if (files_return) {
@@ -4093,7 +4455,8 @@ void App::FinishUnpack(const Extract::Progress& p) {
     // the container, deleted now that the folder is whole (an NSP's update with it); a game card's dump of several games is kept,
     // and every file when the extraction screen says so
     const bool multi_card = unpack_games > 1;
-    const bool keep = multi_card || unpack_keep || prepared; // (a prepared game's files are read from its file: never deleted)
+    const bool keep = multi_card || unpack_keep || prepared || hotkey;
+    hotkey_unpack = false;
     bool removed = keep || RemoveGame(unpacking);
     if (!keep && !unpacking.update.empty()) {
         removed = RemoveWithParts(unpacking.update) && removed;
@@ -4103,22 +4466,34 @@ void App::FinishUnpack(const Extract::Progress& p) {
     std::remove(OnCard(std::string{kCache} + "/library.txt").c_str());
     const std::string made = unpack_into;
     Rescan();
+    Game* madeGame = nullptr;
     for (std::size_t k = 0; k < games.size(); ++k) {
         if (games[k].path == made) {
             selected = static_cast<int>(k);
             position = static_cast<float>(selected);
             lap = 0;
+            madeGame = &games[k];
+            break;
         }
     }
     if (files_return) {
         files_return = false;
         OpenFiles();
     }
+    if (hotkey) {
+        if (madeGame && madeGame->form == Game::Form::Folder && StartsHotkey(*madeGame)) {
+            StartGame(*madeGame);
+        } else {
+            Notice("The source was kept, but the extracted game's hotkey settings could not be found. Select its folder and configure them before preparing.", true);
+        }
+        return;
+    }
     if (prepared) {
         Notice("Prepared: its files stay in the " + std::string{unpacking.card_dump ? "XCI" : "NSP"} + " file. Press A to start.");
         return;
     }
-    Notice(removed ? (keep && !multi_card ? "Unpacked (source file kept). Press A to start." : "Unpacked. Press A to start.")
+    Notice(removed ? (keep && !multi_card ? "Unpacked (source file kept). Press A to start."
+                                            : "Unpacked. Press A to start.")
                    : "Unpacked (could not delete all source files).",
            !removed);
 }
@@ -4126,6 +4501,7 @@ void App::FinishUnpack(const Extract::Progress& p) {
 void App::UpdatePickGame(const Input& in) {
     const int n = static_cast<int>(pick_games.size());
     if (in.b) {
+        hotkey_unpack = false;
         mode = Mode::Shelf;
         unpack_want = 0;
         return;
@@ -4145,6 +4521,7 @@ void App::UpdatePickGame(const Input& in) {
         }
         mode = Mode::Shelf;
         AskUnpack(game);
+        if (ask != Ask::Unpack && mode != Mode::PickGame) hotkey_unpack = false;
     }
 }
 
@@ -4739,6 +5116,7 @@ Request App::UpdateAsk(const Input& in) {
         if (ask == Ask::Dump) {
             Extract::CardDone();
         }
+        if (ask == Ask::Unpack) hotkey_unpack = false;
         ask = Ask::None;
         pending_launch = {};
         return {};
@@ -5061,6 +5439,12 @@ Request App::UpdateAsk(const Input& in) {
     case Ask::HostSure:
         if (game) {
             host_answered = game->id;
+            return StartGame(*game);
+        }
+        break;
+    case Ask::HotkeyDisplace:
+        if (game) {
+            hotkey_displacement_confirmed = true;
             return StartGame(*game);
         }
         break;
@@ -5405,7 +5789,9 @@ std::vector<App::Row> App::SheetRows() {
     // ---- Start: how the game starts, first of all; then what that way of starting takes
     const bool only_layered = !ByLoader(*game) && !game->Remote();
     const std::string said = Value(game_cfg, "start");
+    const bool hotkey = StartsHotkey(*game);
     std::string start = game->Remote()    ? "Game loader"
+                        : hotkey          ? "Launch with Hotkey"
                         : only_layered    ? "LayeredFS"
                         : said.empty()    ? std::string{"Default ("} + (DefaultLayered(*game) ? "LayeredFS)" : "Game loader)")
                         : said == "layered" ? "LayeredFS"
@@ -5436,7 +5822,33 @@ std::vector<App::Row> App::SheetRows() {
         start_help += " " + lfs.why;
     }
     start_help += " The other options follow from this one.";
-    add(kCatStart, kSheetStart, {"Start with", start, start_help, !only_layered && !game->Remote()});
+    add(kCatStart, kSheetStart, {"Start with", start, start_help,
+#ifdef NX2FLOW_SWITCH1
+        false
+#else
+        !game->Remote()
+#endif
+    });
+    if (hotkey) {
+        const std::string hotkeyButton = Value(game_cfg, "hotkey");
+        const std::string hotkeyDonor = Value(game_cfg, "hotkey_donor");
+        std::string donorName = hotkeyDonor.empty() ? "Not chosen" : hotkeyDonor;
+        for (const auto& [id, name] : donors) {
+            char hex[17];
+            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
+            if (hotkeyDonor == hex) donorName = name;
+        }
+        add(kCatStart, kSheetHotkeyButton, {"Hotkey button",
+             hotkeyButton.empty() ? "Not chosen" : hotkeyButton,
+             "One button, not a combo. It must differ from the hbmenu override button and loaded target buttons.", true});
+        add(kCatStart, kSheetHotkeyDonor, {"Hotkey donor", donorName,
+             "The installed donor title selected for this target. This does not use or inspect the title currently hosting nx2-flow.", true});
+        const bool preparationRecord = Exists(game->path + "/.nx2-hotkey-preparation");
+        const std::string preparationStatus = preparationRecord ? "Files found"
+            : Value(game_cfg, "hotkey_prepared") == "1" ? "Record missing" : "Not prepared";
+        add(kCatStart, kSheetHotkeyStatus, {"Preparation status", preparationStatus,
+             "This only checks for nx2-flow's record. This build cannot verify or update an existing preparation or confirm HEN target support.", false});
+    }
     const bool standin_now = standin_on(Value(game_cfg, "standin"), game_kind);
     if (layered) {
         std::string donor = Value(game_cfg, "donor"), donor_said = "Automatic";
@@ -5459,16 +5871,18 @@ std::vector<App::Row> App::SheetRows() {
 #endif
                                 : game->kind == 4 ? "Requires a 32-bit Switch 1 title with matching address space (or a 64-bit Switch 1 title with a scanned main.npdm on kaiHEN 20261201+). Never a native Switch 2 title or a Switch 2 Edition."
                                                   : "Requires a Switch 1 title.";
-        add(kCatStart, kSheetDonor,
-            {"In place of", donor_said,
-             std::string{"Installed donor title replaced at launch. With Saves on the card off, its saves are swapped with the game's "
-                         "while it runs and restored when nx2-flow reopens. "} + kind_rule,
-             true});
-        add(kCatStart, kSheetSelf,
-            {"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
-             "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
-             "the version unpacked here.",
-             true});
+        if (!hotkey) {
+            add(kCatStart, kSheetDonor,
+                {"In place of", donor_said,
+                 std::string{"Installed donor title replaced at launch. With Saves on the card off, its saves are swapped with the game's "
+                             "while it runs and restored when nx2-flow reopens. "} + kind_rule,
+                 true});
+            add(kCatStart, kSheetSelf,
+                {"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
+                 "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
+                 "the version unpacked here.",
+                 true});
+        }
         add(kCatStart, kSheetStandin,
             {"Service stand-in",
              self ? "Not used (in place of itself)" : standin_now ? (game_kind == 4 ? "On (32-bit module)" : "On") : "Off",
@@ -5555,9 +5969,11 @@ std::vector<App::Row> App::SheetRows() {
     }
     {
         // (the button of the page: A on it, or + anywhere in the options, starts the game)
-        Row go{"START GAME", "", "", false};
+        Row go{hotkey ? "PREPARE" : "START GAME", "", "", false};
         go.primary = true;
-        if (!layered) {
+        if (hotkey) {
+            go.help = "Prepares this game's existing SD folder for its selected donor and save slot. It does not launch the game. Target support has no capability handshake; use a kaiHEN build that implements launch targets.";
+        } else if (!layered) {
             go.help = "Starts the game with the game loader.";
         } else if (!lfs.usable) {
             go.help = "LayeredFS unavailable: " + lfs.why;
@@ -6011,14 +6427,94 @@ void App::ChangeSheet(int row, int dir, bool press) {
         mode = Mode::Saves;
         break;
     case kSheetStart: {
-        if (!ByLoader(*game) || game->Remote()) {
+        if (game->Remote()) {
             break;
         }
+#ifdef NX2FLOW_SWITCH1
         static const char* const choices[] = {"", "layered", "loader"};
+        const int count = 3;
+#else
+        static const char* const choices[] = {"", "layered", "loader", "hotkey"};
+        const int count = 4;
+#endif
         const std::string now = Value(game_cfg, "start");
-        int at = now == "layered" ? 1 : now == "loader" ? 2 : 0;
-        at = (at + (dir < 0 ? 2 : 1)) % 3;
+        int at = now == "layered" ? 1 : now == "loader" ? 2 : now == "hotkey" ? 3 : 0;
+        at = (at + (dir < 0 ? count - 1 : 1)) % count;
         game_cfg["start"] = choices[at];
+        WriteGameCfg();
+        break;
+    }
+    case kSheetHotkeyButton: {
+        if (!StartsHotkey(*game)) break;
+        static const char* const allButtons[] = {
+            "A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR",
+            "PLUS", "MINUS", "DLEFT", "DUP", "DRIGHT", "DDOWN"
+        };
+        std::string henConfig, targetsIni;
+        bool henExists = false, targetsExist = false;
+        if (!ReadCardText("/kaihen/config/kaihen.ini", henConfig, 0x4000, henExists) ||
+            !ReadCardText("/kaihen/config/targets.ini", targetsIni, 0x4000, targetsExist)) {
+            Notice("Could not read kaiHEN target settings safely.", true);
+            break;
+        }
+        (void)henExists;
+        (void)targetsExist;
+        const std::string hbloaderButton = KaihenLaunchTargets::effectiveHbloaderKey(henConfig);
+        std::vector<std::string> names;
+        for (const auto& section : KaihenLaunchTargets::sections(targetsIni)) names.push_back(section.name);
+        std::string ownName = Value(game_cfg, "hotkey_name");
+        if (ownName.empty())
+            ownName = KaihenLaunchTargets::validIdentifier(game->title, game->title_id, names);
+        std::set<std::string> used;
+        std::set<std::string> accepted;
+        for (const auto& section : KaihenLaunchTargets::sections(targetsIni)) {
+            KaihenLaunchTargets::ParsedTarget target;
+            if (!KaihenLaunchTargets::parseTarget(section, target) ||
+                target.button == hbloaderButton || accepted.count(target.button) ||
+                accepted.size() >= 4)
+                continue;
+            accepted.insert(target.button);
+            if (section.name != ownName) used.insert(target.button);
+        }
+        used.insert(hbloaderButton);
+        std::vector<std::string> buttons;
+        for (const char* candidate : allButtons)
+            if (!used.count(candidate)) buttons.emplace_back(candidate);
+        if (buttons.empty()) {
+            Notice("No unassigned target button is available; change kaihen.ini or another target first.", true);
+            break;
+        }
+        const std::string now = Value(game_cfg, "hotkey");
+        std::size_t at = 0;
+        for (; at < buttons.size(); ++at)
+            if (now == buttons[at]) break;
+        if (at == buttons.size()) at = dir < 0 ? buttons.size() - 1 : 0;
+        else at = (at + (dir < 0 ? buttons.size() - 1 : 1)) % buttons.size();
+        game_cfg["hotkey"] = buttons[at];
+        WriteGameCfg();
+        break;
+    }
+    case kSheetHotkeyDonor: {
+        if (!StartsHotkey(*game)) break;
+        if (!donors_asked) LookAtDonors();
+        if (donors.empty()) {
+            Notice("No compatible donor title installed", true);
+            break;
+        }
+        std::vector<std::uint64_t> choices;
+        for (const auto& [id, name] : donors) choices.push_back(id);
+        const std::string now = Value(game_cfg, "hotkey_donor");
+        std::size_t at = 0;
+        for (; at < choices.size(); ++at) {
+            char hex[17];
+            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(choices[at]));
+            if (now == hex) break;
+        }
+        if (at == choices.size()) at = 0;
+        at = (at + (dir < 0 ? choices.size() - 1 : 1)) % choices.size();
+        char hex[17];
+        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(choices[at]));
+        game_cfg["hotkey_donor"] = hex;
         WriteGameCfg();
         break;
     }
@@ -6171,6 +6667,9 @@ Request App::SheetStart() {
     mode = Mode::Shelf;
     zoom = 0.0f;
     zoom_out = false;
+    if (StartsHotkey(*game)) {
+        return StartGame(*game);
+    }
     if (StartsLayered(*game) && lfs.usable && seen) {
         PrestartStart();
         return {};
@@ -11358,6 +11857,7 @@ std::string App::GameFact(const Game& game, const std::string& field) const {
         return game.slot.empty() ? std::string{} : "Slot: " + game.slot;
     }
     if (field == "start") {
+        if (StartsHotkey(game)) return "Launch with Hotkey";
         return StartsLayered(game) ? "LayeredFS" : "Game loader";
     }
     if (field == "line") {

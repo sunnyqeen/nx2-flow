@@ -34,7 +34,7 @@ bool ClearLayeredStuck(std::string& message);
 
 /// A game to start through LayeredFS (lfs/lfs_run.h's LfsGame), with the card's paths as the C library takes them.
 struct LayeredStart {
-    std::string home, data, saves, mods, name;
+    std::string home, data, saves, mods, name, target_name;
     std::uint64_t title{};
     int kind{};
     int aspace{-1};         // a 32-bit game's address space; -1 not known
@@ -144,6 +144,10 @@ LayeredPreview PreviewLayered(const LayeredStart& start);
 /// read (`bits_ok`); 4: the title doesn't allow services the game uses (`svc_ok`); 5: the title has another game in its place,
 /// left by an earlier start with no record of it (LeftInPlace says what is known of it); -1: not started (`message`).
 int StartLayered(const LayeredStart& start, std::string& message);
+/// Persist the selected game's donor policy and save module for a kaiHEN target.
+bool PrepareHotkey(const LayeredStart& start, std::uint64_t donor, std::string& message);
+/// Restore only nx2-flow-generated hotkey files from the selected game's folder.
+bool RestoreHotkey(const std::string& home, std::string& message);
 /// The game the last start found left in the title's place (StartLayered's 5): the title's folder in kaiHEN's, the game's own
 /// id when its main.npdm there tells it (else 0), and its folder (a path of the card) when the nx2.ini there names it.
 struct LeftGame {
