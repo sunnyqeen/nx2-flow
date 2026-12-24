@@ -2095,9 +2095,6 @@ int lfs_prepare_target(const LfsGame *g, uint64_t selected_donor, char *msg, siz
     if (!target_allowed(selected_donor, 0)) {
         if (!g->self && is_self(selected_donor))
             snprintf(msg, size, "This game's own installed copy is disabled as a donor.");
-        else if (!srs_fits(selected_donor))
-            snprintf(msg, size, "The selected donor provides %lld KB of system resources, but this game requires %u KB. Choose another donor.",
-                     title_srs(selected_donor) >> 10, (unsigned)(lfs_srs >> 10));
         else
             snprintf(msg, size, "The selected donor (%s) is incompatible with this game. %s",
                      kind_of_title(selected_donor), kind_rule(g->kind));

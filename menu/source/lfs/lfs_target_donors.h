@@ -17,7 +17,7 @@ static void target_donor_context(const LfsGame *g) {
     lfs_self = g->title;
     game_npdm();
     lfs_bits_swap = g->kind == 4 && game_flags >= 0 && hen_serves_npdm();
-    lfs_srs = g->whole ? 0 : game_srs;
+    lfs_srs = 0;  // Hotkey preparation does not filter donors by system resource size.
     lfs_by_hand = 1;
     save_first = 0;
     asked_n = 0;

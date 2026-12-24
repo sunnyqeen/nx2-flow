@@ -94,8 +94,15 @@ int main(void) {
           "Switch 2 game uses a Switch 2 donor, not the Switch 1 host");
     game.kind = 1;
     fake_game_srs = 0x200000;
-    check(lfs_target_titles(&game, ids, names, 4) == 0,
-          "the picker applies the same resource requirement as preparation");
+    check(lfs_target_titles(&game, ids, names, 4) == 1 && ids[0] == switch1,
+          "the picker offers a donor with fewer system resources");
+    target_donor_context(&game);
+    check(target_allowed(switch1, 0),
+          "preparation allows a donor with fewer system resources");
+    lfs_srs = game_srs;
+    check(!allowed(switch1, 0),
+          "direct LayeredFS still enforces the resource requirement");
+    G = NULL;
     fake_game_srs = 0x100000;
     game.title = switch1;
     game.self = 0;

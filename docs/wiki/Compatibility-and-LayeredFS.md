@@ -201,6 +201,9 @@ copy** also controls whether this game's installed copy is offered. A unique exi
 whose `root_path` matches the game folder supplies its button and donor.
 The title `0100c3601518c000` can be selected for hotkey preparation, but
 remains excluded from direct LayeredFS launches.
+Hotkey preparation does not check the donor's system resource size. If the
+donor supplies less than the game needs, the game may fail to start unless the
+loader supplies enough.
 Multiple matching targets must be resolved in `targets.ini`; a target with
 multiple donor folders is preserved and cannot be changed here.
 
